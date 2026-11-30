@@ -51,11 +51,7 @@ func embedded(t *testing.T, html []byte) (*model.Summary, bool) {
 			t.Fatal(err)
 		}
 	}
-	var s model.Summary
-	if err := json.Unmarshal(raw, &s); err != nil {
-		t.Fatal(err)
-	}
-	return &s, gz
+	return decodeWire(t, raw), gz
 }
 
 func TestSnapshotGzipRoundTrip(t *testing.T) {

@@ -13,7 +13,6 @@ import (
 	"compress/gzip"
 	"embed"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -31,10 +30,9 @@ const snapshotMarker = "const SNAPSHOT = null; /*BINLOGSUM_SNAPSHOT*/"
 // BuildSnapshot returns a single self-contained HTML document with the summary
 // embedded, so it renders the same interactive UI offline with no server.
 //
-// The summary JSON is embedded gzip-compressed and base64-encoded
-// ({"gz":"..."}), which the page inflates with the browser's built-in
-// DecompressionStream; transaction lists are highly repetitive, so large
-// reports shrink several-fold. When that encoding is not smaller (tiny
+// The summary JSON (in the UI's compact columnar form, see compact.go) is
+// embedded gzip-compressed and base64-encoded ({"gz":"..."}), which the page
+// inflates with the browser's built-in DecompressionStream. When that encoding is not smaller (tiny
 // reports) the plain JSON object is embedded instead. Plain JSON is marshalled
 // with HTML escaping on, so any "</script>" inside string values is
 // neutralised; base64 text cannot contain markup at all.
@@ -43,7 +41,7 @@ func BuildSnapshot(s *model.Summary) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(s)
+	data, err := marshalUI(s)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +62,8 @@ func BuildSnapshot(s *model.Summary) ([]byte, error) {
 // {"gz": base64(gzip(json))} wrapper, or the JSON itself when that is shorter.
 func snapshotPayload(data []byte) (string, error) {
 	var zb bytes.Buffer
-	zw, err := gzip.NewWriterLevel(&zb, gzip.BestCompression)
+	// Level 6: on the columnar data, level 9 is ~10x slower for ~4% less.
+	zw, err := gzip.NewWriterLevel(&zb, gzip.DefaultCompression)
 	if err != nil {
 		return "", err
 	}
@@ -121,10 +120,21 @@ func Serve(addr string, s *model.Summary) error {
 	})
 
 	mux.HandleFunc("/api/summary", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(s); err != nil {
+		data, err := marshalUI(s)
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
 		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Vary", "Accept-Encoding")
+		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			w.Write(data)
+			return
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		zw, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+		zw.Write(data)
+		zw.Close()
 	})
 
 	mux.HandleFunc("/snapshot", func(w http.ResponseWriter, r *http.Request) {

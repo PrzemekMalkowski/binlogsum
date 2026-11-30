@@ -113,7 +113,8 @@ func TestStatementFormat(t *testing.T) {
 	if tx.Format != "STATEMENT" || tx.Stmts != 3 || tx.StmtsNoRows != 2 || tx.Inserted != 2 {
 		t.Errorf("txn 0: format=%s stmts=%d norows=%d ins=%d", tx.Format, tx.Stmts, tx.StmtsNoRows, tx.Inserted)
 	}
-	if !tx.SizeKnown || tx.StartPos != 180 || tx.EndPos != 511 || tx.SizeBytes != 331 {
+	// No GTID event: the transaction starts with its BEGIN event at 100.
+	if !tx.SizeKnown || tx.StartPos != 100 || tx.EndPos != 511 || tx.SizeBytes != 411 {
 		t.Errorf("txn 0: pos %d..%d size=%d known=%v", tx.StartPos, tx.EndPos, tx.SizeBytes, tx.SizeKnown)
 	}
 	if got := strings.Join(tx.Tables, ","); got != "shop.audit,shop.items,shop.orders" {
@@ -248,8 +249,9 @@ func TestAdminAndIndexStatements(t *testing.T) {
 		if tx.Format != w.format || tx.DDLKind != w.kind || strings.Join(tx.Tables, ",") != w.table {
 			t.Errorf("txn %d: format=%s kind=%s tables=%v, want %+v", i, tx.Format, tx.DDLKind, tx.Tables, w)
 		}
-		if !tx.SizeKnown || tx.SizeBytes != 40 && tx.SizeBytes != 50 {
-			t.Errorf("txn %d: size=%d known=%v", i, tx.SizeBytes, tx.SizeKnown)
+		// Each entry spans its GTID event and its Query event.
+		if want := []int64{80, 70, 80, 100}[i]; !tx.SizeKnown || tx.SizeBytes != want {
+			t.Errorf("txn %d: size=%d known=%v, want %d", i, tx.SizeBytes, tx.SizeKnown, want)
 		}
 	}
 }

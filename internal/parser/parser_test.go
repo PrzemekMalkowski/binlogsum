@@ -56,8 +56,9 @@ func TestParseSample(t *testing.T) {
 		t.Fatalf("transactions = %d, want 6 (3 DML + 3 DDL)", len(s.Transactions))
 	}
 	tx0 := s.Transactions[0]
-	if tx0.Format != "ROW" || !tx0.SizeKnown || tx0.SizeBytes != 146 {
-		t.Errorf("txn0 = {fmt:%s sizeKnown:%v size:%d}, want {ROW true 146}",
+	// From the GTID event at 197 to the end of the Xid event at 920.
+	if tx0.Format != "ROW" || !tx0.SizeKnown || tx0.SizeBytes != 723 {
+		t.Errorf("txn0 = {fmt:%s sizeKnown:%v size:%d}, want {ROW true 723}",
 			tx0.Format, tx0.SizeKnown, tx0.SizeBytes)
 	}
 	if tx0.Inserted != 3 || tx0.Xid != 33 {

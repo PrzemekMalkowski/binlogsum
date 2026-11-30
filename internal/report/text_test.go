@@ -46,7 +46,7 @@ func TestTextFull(t *testing.T) {
 		"┃ transactions (12)",
 		"t1.c ", "t1.m ", // every table, despite TopTables=1
 		"gtid 0-100-5  xid 11",
-		"ROW  ·  325 B  ·  pos 1167 → 1492",
+		"ROW  ·  367 B  ·  pos 1125 → 1492",
 		"3  (2 ins / 1 upd / 0 del)",
 		"updated     t1.c, t1.p",
 		"query 1/2   INSERT INTO c VALUES (1,1),(2,2)",

@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"binlogsum/internal/model"
 	"binlogsum/internal/parser"
@@ -31,7 +32,7 @@ import (
 	"binlogsum/internal/web"
 )
 
-const version = "0.2.1"
+const version = "0.2.2"
 
 type options struct {
 	file    string
@@ -44,10 +45,12 @@ type options struct {
 	help    bool
 	out     string
 	full    bool
+	// literals is how string literals in captured SQL are kept: "full" or "short".
+	literals string
 }
 
 func parseFlags(args []string) (options, error) {
-	o := options{mode: "text", addr: "127.0.0.1:8080", buckets: 60, top: 10}
+	o := options{mode: "text", addr: "127.0.0.1:8080", buckets: 60, top: 10, literals: "full"}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		next := func() (string, error) {
@@ -66,6 +69,18 @@ func parseFlags(args []string) (options, error) {
 			o.noColor = true
 		case a == "--full":
 			o.full = true
+		case a == "--query-literals" || strings.HasPrefix(a, "--query-literals="):
+			v, ok := strings.CutPrefix(a, "--query-literals=")
+			if !ok {
+				var err error
+				if v, err = next(); err != nil {
+					return o, err
+				}
+			}
+			if v != "full" && v != "short" {
+				return o, fmt.Errorf("--query-literals must be 'full' or 'short', got %q", v)
+			}
+			o.literals = v
 		case a == "--file" || a == "-f":
 			v, err := next()
 			if err != nil {
@@ -181,6 +196,15 @@ func main() {
 		os.Exit(1)
 	}
 
+	if o.literals == "short" {
+		parser.ShortenQueryLiterals(sum)
+	}
+	if n := sum.UndecodedRowEvents; n > 0 {
+		fmt.Fprintf(os.Stderr, "binlogsum: warning: %d row events carry no decoded rows, so their row changes are not counted —\n"+
+			"  decode with -v (or -vv to include the original SQL):\n"+
+			"  mysqlbinlog --base64-output=DECODE-ROWS -vv <binlog>\n", n)
+	}
+
 	switch o.mode {
 	case "web":
 		if err := web.Serve(o.addr, sum); err != nil {
@@ -285,6 +309,10 @@ OPTIONS
       --top N         number of tables in the "most-updated" table (default 10)
       --full          text mode: list every table and every transaction with
                       its details (tables, rows, size, positions, SQL)
+      --query-literals full|short
+                      keep string literals in captured SQL in full (default),
+                      or shorten those over 40 characters to 16 + "…" — makes
+                      -vv snapshots of write-heavy logs much smaller
       --no-color      disable ANSI colors in text mode
   -v, --version       print version and exit
   -h, --help          show this help
@@ -298,7 +326,8 @@ MODES
 
 INPUT
   Feed the output of: mysqlbinlog --base64-output=DECODE-ROWS -v
-  (or mariadb-binlog). Works with ROW (FULL or MINIMAL image), STATEMENT and
+  (or mariadb-binlog). Use -vv with MySQL to include the original SQL of
+  row events (Rows_query, with binlog_rows_query_log_events=ON). Works with ROW (FULL or MINIMAL image), STATEMENT and
   mixed formats. Rows of STATEMENT-format UPDATE/DELETE/INSERT...SELECT are not
   recorded in the binlog and are reported as statements with unknown row count.
 `, version)

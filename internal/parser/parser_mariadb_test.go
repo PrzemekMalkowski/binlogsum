@@ -52,7 +52,8 @@ func TestMariaDB114(t *testing.T) {
 	if tx.Format != "ROW" || tx.Inserted != 2 || tx.Updated != 1 {
 		t.Errorf("0-100-5: format=%s ins=%d upd=%d", tx.Format, tx.Inserted, tx.Updated)
 	}
-	if tx.StartPos != 1167 || tx.EndPos != 1492 || !tx.SizeKnown || tx.SizeBytes != 325 {
+	// From its GTID event (# at 1125) to the end of its Xid event.
+	if tx.StartPos != 1125 || tx.EndPos != 1492 || !tx.SizeKnown || tx.SizeBytes != 367 {
 		t.Errorf("0-100-5: pos %d..%d size=%d known=%v", tx.StartPos, tx.EndPos, tx.SizeBytes, tx.SizeKnown)
 	}
 	if tx.Xid != 11 {
@@ -69,13 +70,13 @@ func TestMariaDB114(t *testing.T) {
 	// GTID 0-100-8: a STATEMENT-format INSERT inside START TRANSACTION..COMMIT.
 	tx = s.Transactions[byGTID["0-100-8"]]
 	if tx.Format != "STATEMENT" || tx.Stmts != 1 || tx.StmtsNoRows != 0 || tx.Inserted != 1 ||
-		strings.Join(tx.Tables, ",") != "t1.p" || !tx.SizeKnown || tx.SizeBytes != 2096-1971 {
+		strings.Join(tx.Tables, ",") != "t1.p" || !tx.SizeKnown || tx.SizeBytes != 2096-1929 {
 		t.Errorf("0-100-8: %+v", *tx)
 	}
 
-	// DDL size is bounded by the Query event (# at 2713 .. end of log has no
-	// further "# at", so check an earlier one: CREATE TABLE m at 2138..2249).
-	if tx := s.Transactions[byGTID["0-100-9"]]; !tx.SizeKnown || tx.SizeBytes != 2249-2138 {
+	// A DDL entry spans its GTID event and its Query event
+	// (CREATE TABLE m: GTID at 2096, Query ending at 2249).
+	if tx := s.Transactions[byGTID["0-100-9"]]; !tx.SizeKnown || tx.SizeBytes != 2249-2096 {
 		t.Errorf("0-100-9: size %d known=%v", tx.SizeBytes, tx.SizeKnown)
 	}
 
@@ -88,7 +89,7 @@ func TestMariaDB114(t *testing.T) {
 	// DDL / DCL still recorded as their own entries.
 	// The last event: no "# at" follows, so its end_log_pos bounds it.
 	if tx := s.Transactions[byGTID["0-100-12"]]; tx.DDLKind != "ALTER" || !tx.SizeKnown ||
-		tx.EndPos != 2817 || tx.SizeBytes != 2817-2713 {
+		tx.EndPos != 2817 || tx.SizeBytes != 2817-2671 {
 		t.Errorf("0-100-12: kind=%q pos %d..%d size=%d known=%v", tx.DDLKind, tx.StartPos, tx.EndPos, tx.SizeBytes, tx.SizeKnown)
 	}
 	if tx := s.Transactions[byGTID["0-100-11"]]; tx.Format != "DCL" {
@@ -100,6 +101,7 @@ func TestMariaDB114(t *testing.T) {
 // reassembled with its original line breaks and indentation.
 func TestMariaDBAnnotateMultiline(t *testing.T) {
 	input := strings.Join([]string{
+		"# at 385",
 		"#261130 11:38:21 server id 100  end_log_pos 427 CRC32 0x41f1ccf3 \tGTID 0-100-13 trans",
 		"/*M!100001 SET @@session.gtid_seq_no=13*//*!*/;",
 		"START TRANSACTION",
@@ -136,7 +138,7 @@ func TestMariaDBAnnotateMultiline(t *testing.T) {
 	if len(tx.Queries) != 1 || tx.Queries[0] != want {
 		t.Errorf("queries = %q, want [%q]", tx.Queries, want)
 	}
-	if tx.GTID != "0-100-13" || tx.Inserted != 1 || tx.SizeBytes != 596-427 {
+	if tx.GTID != "0-100-13" || tx.Inserted != 1 || tx.SizeBytes != 596-385 {
 		t.Errorf("gtid=%s ins=%d size=%d", tx.GTID, tx.Inserted, tx.SizeBytes)
 	}
 
@@ -146,7 +148,7 @@ func TestMariaDBAnnotateMultiline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tx := s.Transactions[0]; !tx.SizeKnown || tx.EndPos != 596 || tx.SizeBytes != 596-427 {
+	if tx := s.Transactions[0]; !tx.SizeKnown || tx.EndPos != 596 || tx.SizeBytes != 596-385 {
 		t.Errorf("at EOF: pos %d..%d size=%d known=%v", tx.StartPos, tx.EndPos, tx.SizeBytes, tx.SizeKnown)
 	}
 }

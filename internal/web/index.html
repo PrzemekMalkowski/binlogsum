@@ -141,6 +141,10 @@
   .gtid{color:var(--faint)}
   .stmt-n{color:var(--mute)}
   .scroll{max-height:840px;overflow:auto}
+  .warnbar{margin:0 0 18px;padding:12px 16px;border:1px solid var(--amber);border-radius:10px;
+    color:var(--ink);background:var(--panel);font-size:13px;line-height:1.5}
+  .warnbar b{color:var(--amber)}
+  .warnbar code{font-family:var(--mono);font-size:12px}
   .empty{padding:28px 16px;color:var(--faint);text-align:center;font-family:var(--mono)}
 
   .modal{display:none;position:fixed;inset:0;z-index:20;background:var(--overlay);
@@ -165,6 +169,8 @@
   .tlist li:last-child{border-bottom:0}
   .tlist li:nth-child(odd){background:var(--bg)}
   .qlist li{white-space:pre-wrap;word-break:break-word;color:var(--cyan)}
+  .qlist.ddllog li{color:var(--mute)}
+  .mk-note{text-transform:none;letter-spacing:0;color:var(--faint)}
   .reflist li{color:var(--mute)}
 
   .tip{position:fixed;pointer-events:none;background:var(--tipbg);border:1px solid var(--line);
@@ -172,9 +178,28 @@
     color:var(--ink);box-shadow:0 8px 24px var(--shadow);opacity:0;transition:opacity .08s;z-index:10}
   .tip .ts{color:var(--cyan);margin-bottom:4px}
   .tip .ln{color:var(--mute)}
+  /* loading overlay: shown until the data is decompressed, parsed and drawn.
+     The ring spins via a transform animation, which browsers run on the
+     compositor, so it keeps turning while the main thread is busy. */
+  #loading{position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:18px;background:var(--bg);
+    transition:opacity .25s ease}
+  #loading.done{opacity:0;pointer-events:none}
+  #loading .ring{width:56px;height:56px;border-radius:50%;
+    border:4px solid var(--line);border-top-color:var(--cyan);border-right-color:var(--violet);
+    animation:spin .9s linear infinite;will-change:transform}
+  #loading .msg{font-family:var(--mono);font-size:13px;color:var(--mute);letter-spacing:.04em}
+  #loading .sub{font-family:var(--mono);font-size:11px;color:var(--faint);min-height:1em}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion: reduce){#loading .ring{animation-duration:2.4s}}
 </style>
 </head>
 <body>
+<div id="loading" role="status" aria-live="polite">
+  <div class="ring"></div>
+  <div class="msg" id="loadMsg">loading binlog summary…</div>
+  <div class="sub" id="loadSub"></div>
+</div>
 <div class="wrap">
   <header>
     <span class="logo">🐬 <b>binlog</b>sum 🦭</span>
@@ -187,6 +212,7 @@
     <a class="snap-btn" id="snap" href="snapshot" download="binlogsum-snapshot.html">⬇ Download snapshot</a>
     <div id="metaRows"></div>
   </section>
+  <div class="warnbar" id="warnbar" hidden></div>
   <section class="stats" id="stats"></section>
 
   <section class="cards">
@@ -308,14 +334,86 @@ function snapshotName(src){
 async function snapshotData(snap){
   if (typeof snap.gz !== "string") return snap;
   if (typeof DecompressionStream === "undefined") throw new Error("DecompressionStream unavailable");
-  const bin = atob(snap.gz), bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  let bytes;
+  if (typeof Uint8Array.fromBase64 === "function") bytes = Uint8Array.fromBase64(snap.gz);
+  else {
+    const bin = atob(snap.gz); bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  }
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
   return await new Response(stream).json();
 }
 
+// Loading overlay: stage text, and a yield so the browser can paint it before
+// the next synchronous step (the spinner itself keeps turning regardless).
+function loadStage(msg, sub){
+  $("#loadMsg").textContent = msg;
+  $("#loadSub").textContent = sub || "";
+  return new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+}
+function loadDone(){
+  const el = $("#loading");
+  el.classList.add("done");
+  setTimeout(() => el.remove(), 300);
+}
+
+// decodeTxv rebuilds the transaction objects from the columnar "txv" form the
+// server sends (see internal/web/compact.go for the column definitions). t0 is
+// the start time in ms (NaN when unknown), t1 the end time.
+function decodeTxv(v){
+  const n = v.n, c = v.cols||{}, d = v.dict;
+  const col = k => c[k] || null;
+  const ix=col("ix"), gs=col("gs"), gn=col("gn"), xid=col("xid"), sid=col("sid"),
+        sp=col("sp"), ln=col("ln"), fm=col("fmt"), t0=col("t0"), dt=col("dt"),
+        ins=col("ins"), upd=col("upd"), del=col("del"), ddl=col("ddl"), st=col("st"),
+        snr=col("snr"), kind=col("kind"), xa=col("xa"), tb=col("tb"), tr=col("tr"), q=col("q"),
+        dl=col("dl");
+  const unk = new Set(v.unk||[]), szx = v.szx||{};
+  const tsets = d.tset.map(set => set.map(i => d.tbl[i]));
+  const out = new Array(n);
+  let end = 0, g = 0, x = 0, t = 0;
+  for (let i = 0; i < n; i++) {
+    const start = end + (sp ? sp[i] : 0);
+    end = start + (ln ? ln[i] : 0);
+    let gtid = "";
+    if (gs && gs[i]) {
+      const src = d.gsrc[gs[i]-1];
+      if (src.endsWith("\0")) gtid = src.slice(0, -1);   // GTID without a trailing number
+      else { g += gn ? gn[i] : 0; gtid = src + g; }
+    }
+    let xv = 0;
+    if (xid && xid[i] !== null) { x += xid[i]; xv = x; }
+    let ms = NaN, ms1 = NaN;
+    if (t0 && t0[i] !== null) { t += t0[i]; ms = t*1000; ms1 = (t + (dt ? dt[i] : 0))*1000; }
+    const known = !unk.has(i);
+    out[i] = {
+      index: i + (ix ? ix[i] : 0), gtid, xid: xv,
+      server_id: d.sid[sid ? sid[i] : 0] ?? 0,
+      start_pos: start, end_pos: end,
+      size_known: known, size_bytes: !known ? 0 : (i in szx ? szx[i] : end - start),
+      format: d.fmt[fm ? fm[i] : 0] ?? "",
+      t0: ms, t1: ms1,
+      inserted: ins ? ins[i] : 0, updated: upd ? upd[i] : 0, deleted: del ? del[i] : 0,
+      ddl: ddl ? ddl[i] : 0, ddl_kind: kind && kind[i] ? d.kind[kind[i]-1] : "",
+      xa: xa ? xa[i] : "", stmts: st ? st[i] : 0, stmts_no_rows: snr ? snr[i] : 0,
+      tables: tb && tb[i] ? tsets[tb[i]-1] : [],
+      tables_referenced: tr && tr[i] ? tsets[tr[i]-1] : [],
+      queries: q && q[i] ? q[i] : [],
+      ddl_logged: dl ? dl[i] : "",
+    };
+  }
+  return out;
+}
+
 async function load(){
+  try { await loadData(); }
+  finally { loadDone(); }
+}
+
+async function loadData(){
   if (SNAPSHOT) {
+    await loadStage("decompressing snapshot…",
+      typeof SNAPSHOT.gz === "string" ? fmtBytes(Math.floor(SNAPSHOT.gz.length*3/4))+" gzip" : "");
     try { DATA = await snapshotData(SNAPSHOT); }
     catch (e) {
       document.querySelector(".wrap").innerHTML =
@@ -325,17 +423,20 @@ async function load(){
     }
     const s = $("#snap"); if (s) s.style.display = "none";
   } else {
+    await loadStage("fetching summary…");
     const r = await fetch("api/summary");
     DATA = await r.json();
   }
+  const nTx = DATA.txv ? DATA.txv.n : (DATA.transactions||[]).length;
+  await loadStage("preparing "+fmtInt(nTx)+" transactions…");
   $("#ver").textContent = "v"+DATA.tool_version;
   $("#src").textContent = DATA.source;
   const snap = $("#snap");
   if (snap) snap.download = snapshotName(DATA.source);
 
-  txns = (DATA.transactions||[]).map(t => ({
-    ...t, t0: Date.parse(t.start_time)
-  })).filter(t => !isNaN(t.t0)).sort((a,b)=>a.t0-b.t0);
+  txns = (DATA.txv ? decodeTxv(DATA.txv)
+                   : (DATA.transactions||[]).map(t => ({...t, t0: Date.parse(t.start_time)})))
+    .filter(t => !isNaN(t.t0)).sort((a,b)=>a.t0-b.t0);
 
   txnByIndex = {};
   for(const t of txns) txnByIndex[t.index] = t;
@@ -349,6 +450,13 @@ async function load(){
   if(fullMax <= fullMin) fullMax = fullMin + 1000;
   viewMin = fullMin; viewMax = fullMax;
 
+  const und = DATA.undecoded_row_events||0;
+  if(und){
+    $("#warnbar").innerHTML = `<b>⚠ ${fmtInt(und)} row events were not decoded</b> — their row changes are not counted. `+
+      `Decode with <code>mysqlbinlog --base64-output=DECODE-ROWS -vv &lt;binlog&gt;</code> (<code>-v</code> for rows only).`;
+    $("#warnbar").hidden = false;
+  }
+  await loadStage("drawing…", fmtInt(nTx)+" transactions");
   renderStats();
   renderEvents();
   renderTables();
@@ -629,10 +737,31 @@ function setMode(m){
 $("#mRows").addEventListener("click",()=>setMode("rows"));
 $("#mBytes").addEventListener("click",()=>setMode("bytes"));
 
+// GTID sort: by source (server UUID[:tag], or MariaDB "domain-server-"), in
+// natural order, then by the trailing sequence number as a number, so that
+// ...:9 sorts before ...:10. Transactions without a GTID sort after, by Xid.
+// The keys are computed once, on the first GTID sort.
+let gtidKeysReady = false;
+function gtidSortKeys(){
+  if (gtidKeysReady) return;
+  const re = /^(.*?)(\d+)$/, srcs = new Map();
+  for (const t of txns) {
+    const m = t.gtid ? re.exec(t.gtid) : null;
+    t._gsrc = m ? m[1] : (t.gtid || null);
+    t._gno = m ? Number(m[2]) : 0;
+    if (t._gsrc !== null) srcs.set(t._gsrc, 0);
+  }
+  const coll = new Intl.Collator("en", {numeric: true});
+  [...srcs.keys()].sort(coll.compare).forEach((k, i) => srcs.set(k, i));
+  for (const t of txns)
+    t._gkey = t._gsrc === null ? [Infinity, t.xid || 0] : [srcs.get(t._gsrc), t._gno];
+  gtidKeysReady = true;
+}
+
 const SORT_ACC = {
   time:   t => t.t0,
   server: t => t.server_id,
-  id:     t => (t.gtid || (t.xid ? "xid "+t.xid : "")),
+  id:     t => t._gkey,
   ins:    t => t.inserted,
   upd:    t => t.updated,
   del:    t => t.deleted,
@@ -649,10 +778,13 @@ function renderTable(){
   if(!inView.length){ body.innerHTML=""; empty.style.display="block"; updateSortIndicators(); return; }
   empty.style.display="none";
 
+  if (sortKey === "id") gtidSortKeys();
   const acc = SORT_ACC[sortKey] || SORT_ACC.time;
   inView.sort((a,b)=>{
     const x=acc(a), y=acc(b);
-    let c = (typeof x==="number" && typeof y==="number") ? x-y : String(x).localeCompare(String(y));
+    const num=(p,q)=> p===q ? 0 : (p<q ? -1 : 1);
+    let c = Array.isArray(x) ? (num(x[0],y[0]) || num(x[1],y[1]))      // composite key (GTID)
+          : (typeof x==="number" && typeof y==="number") ? x-y : String(x).localeCompare(String(y));
     if(c===0) c = a.t0-b.t0;      // stable tiebreak by time
     return c*sortDir;
   });
@@ -714,10 +846,18 @@ function openModal(i){
       `<ul class="tlist reflist">${refd.map(x=>`<li>${escHtml(x)}</li>`).join("")}</ul>`
     : "";
   const queries = (t.queries||[]);
-  const qHtml = queries.length
-    ? `<div class="mk" style="margin-top:14px">query (${queries.length})</div>`+
+  // CREATE TABLE ... SELECT: the statement as issued (Rows_query) is the query;
+  // the CREATE TABLE the server generated and logged is shown apart.
+  const qLabel = t.ddl_logged ? "query as issued" : "query";
+  const qHtml = (queries.length
+    ? `<div class="mk" style="margin-top:14px">${qLabel} (${queries.length})`+
+      (DATA.query_literals === "short" ? ` <span class="mk-note">— string literals over 40 characters shortened</span>` : "")+
+      `</div>`+
       `<ul class="tlist qlist">${queries.map(q=>`<li>${escHtml(q)}</li>`).join("")}</ul>`
-    : "";
+    : "") + (t.ddl_logged
+    ? `<div class="mk" style="margin-top:14px">DDL as logged <span class="mk-note">— generated by the server; what replicas execute</span></div>`+
+      `<ul class="tlist qlist ddllog"><li>${escHtml(t.ddl_logged)}</li></ul>`
+    : "");
   const kv = (k,v)=>`<div class="mk">${k}</div><div class="mv">${v}</div>`;
   $("#modalBody").innerHTML =
     `<div class="mgrid">`+
@@ -725,6 +865,7 @@ function openModal(i){
     kv("start", fmtDateTime(t.t0))+
     kv("server id", t.server_id)+
     kv("format", t.format||"—")+
+    (t.xa ? kv("xa xid", escHtml(t.xa)) : "")+
     (t.ddl_kind ? kv("statement", `<span class="ddl-tag">${escHtml(t.ddl_kind.toLowerCase())}</span>`) : "")+
     (t.stmts ? kv("statements", `${fmtInt(t.stmts)} in STATEMENT format`+
       (t.stmts_no_rows ? ` <span class="gtid">(${fmtInt(t.stmts_no_rows)} with unknown row count)</span>` : "")) : "")+

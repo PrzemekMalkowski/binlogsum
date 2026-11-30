@@ -1,0 +1,232 @@
+/*!50530 SET @@SESSION.PSEUDO_SLAVE_MODE=1*/;
+/*!40019 SET @@session.max_delayed_threads=0*/;
+/*!50003 SET @OLD_COMPLETION_TYPE=@@COMPLETION_TYPE,COMPLETION_TYPE=0*/;
+DELIMITER /*!*/;
+# at 4
+#261130 11:36:51 server id 100  end_log_pos 256 CRC32 0x3667f079 	Start: binlog v 4, server v 11.4.14-MariaDB-ubu2404-log created 261130 11:36:51
+# Warning: this binlog is either in use or was not closed properly.
+# at 256
+#261130 11:36:51 server id 100  end_log_pos 285 CRC32 0x7234e755 	Gtid list []
+# at 285
+#261130 11:36:51 server id 100  end_log_pos 328 CRC32 0xc7c647f7 	Binlog checkpoint mysql-bin.000002
+# at 328
+#261130 11:36:51 server id 100  end_log_pos 371 CRC32 0x32385cec 	Binlog checkpoint mysql-bin.000003
+# at 371
+#261130 11:36:51 server id 100  end_log_pos 413 CRC32 0xce0048ab 	GTID 0-100-1 ddl
+/*M!100101 SET @@session.skip_parallel_replication=0*//*!*/;
+/*M!100001 SET @@session.gtid_domain_id=0*//*!*/;
+/*M!100001 SET @@session.server_id=100*//*!*/;
+/*M!100001 SET @@session.gtid_seq_no=1*//*!*/;
+# at 413
+#261130 11:36:51 server id 100  end_log_pos 496 CRC32 0x124597e6 	Query	thread_id=5	exec_time=0	error_code=0	xid=0
+SET TIMESTAMP=1796038611/*!*/;
+SET @@session.pseudo_thread_id=5/*!*/;
+SET @@session.foreign_key_checks=1, @@session.sql_auto_is_null=0, @@session.unique_checks=1, @@session.autocommit=1, @@session.check_constraint_checks=1, @@session.sql_if_exists=0, @@session.explicit_defaults_for_timestamp=1, @@session.system_versioning_insert_history=0/*!*/;
+SET @@session.sql_mode=1411383296/*!*/;
+SET @@session.auto_increment_increment=1, @@session.auto_increment_offset=1/*!*/;
+/*!\C utf8mb3 *//*!*/;
+SET @@session.character_set_client=utf8mb3,@@session.collation_connection=33,@@session.collation_server=2304/*!*/;
+SET @@session.lc_time_names=0/*!*/;
+SET @@session.collation_database=DEFAULT/*!*/;
+CREATE DATABASE t1
+/*!*/;
+# at 496
+#261130 11:36:51 server id 100  end_log_pos 538 CRC32 0x5632aa31 	GTID 0-100-2 ddl
+/*M!100001 SET @@session.gtid_seq_no=2*//*!*/;
+# at 538
+#261130 11:36:51 server id 100  end_log_pos 676 CRC32 0xec08a2ef 	Query	thread_id=5	exec_time=0	error_code=0	xid=7
+use `t1`/*!*/;
+SET TIMESTAMP=1796038611/*!*/;
+CREATE TABLE p (id INT PRIMARY KEY, v VARCHAR(20)) ENGINE=InnoDB
+/*!*/;
+# at 676
+#261130 11:36:51 server id 100  end_log_pos 718 CRC32 0x347dedb6 	GTID 0-100-3 ddl
+/*M!100001 SET @@session.gtid_seq_no=3*//*!*/;
+# at 718
+#261130 11:36:51 server id 100  end_log_pos 886 CRC32 0x60e62ef4 	Query	thread_id=5	exec_time=0	error_code=0	xid=8
+SET TIMESTAMP=1796038611/*!*/;
+CREATE TABLE c (id INT PRIMARY KEY, pid INT, FOREIGN KEY (pid) REFERENCES p(id)) ENGINE=InnoDB
+/*!*/;
+# at 886
+#261130 11:36:51 server id 100  end_log_pos 928 CRC32 0x2e303fd5 	GTID 0-100-4 trans
+/*M!100001 SET @@session.gtid_seq_no=4*//*!*/;
+START TRANSACTION
+/*!*/;
+# at 928
+# at 995
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0xd18f4cd7 	Annotate_rows:
+#Q> INSERT INTO p VALUES (1,'a'),(2,'b'),(3,'c')
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0x618113ad 	Table_map: `t1`.`p` mapped to number 18
+# at 1040
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0x44c59665 	Write_rows: table id 18 flags: STMT_END_F
+### INSERT INTO `t1`.`p`
+### SET
+###   @1=1
+###   @2='a'
+### INSERT INTO `t1`.`p`
+### SET
+###   @1=2
+###   @2='b'
+### INSERT INTO `t1`.`p`
+### SET
+###   @1=3
+###   @2='c'
+# Number of rows: 3
+# at 1094
+#261130 11:36:51 server id 100  end_log_pos 1125 CRC32 0x181f5140 	Xid = 9
+COMMIT/*!*/;
+# at 1125
+#261130 11:36:51 server id 100  end_log_pos 1167 CRC32 0x9abfa939 	GTID 0-100-5 trans
+/*M!100001 SET @@session.gtid_seq_no=5*//*!*/;
+START TRANSACTION
+/*!*/;
+# at 1167
+# at 1222
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0xcf8bc040 	Annotate_rows:
+#Q> INSERT INTO c VALUES (1,1),(2,2)
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0x730a0bef 	Table_map: `t1`.`c` mapped to number 22
+# at 1265
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0xad4fd88f 	Write_rows: table id 22 flags: STMT_END_F
+### INSERT INTO `t1`.`c`
+### SET
+###   @1=1
+###   @2=1
+### INSERT INTO `t1`.`c`
+### SET
+###   @1=2
+###   @2=2
+# Number of rows: 2
+# at 1316
+# at 1368
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0x7363fc68 	Annotate_rows:
+#Q> UPDATE p SET v='z' WHERE id=3
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0x618113ad 	Table_map: `t1`.`p` mapped to number 18
+# at 1413
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0x165ac054 	Update_rows: table id 18 flags: STMT_END_F
+### UPDATE `t1`.`p`
+### WHERE
+###   @1=3
+###   @2='c'
+### SET
+###   @1=3
+###   @2='z'
+# Number of rows: 1
+# at 1461
+#261130 11:36:51 server id 100  end_log_pos 1492 CRC32 0x3206c598 	Xid = 11
+COMMIT/*!*/;
+# at 1492
+#261130 11:36:51 server id 100  end_log_pos 1534 CRC32 0x4e5328f2 	GTID 0-100-6 trans
+/*M!100001 SET @@session.gtid_seq_no=6*//*!*/;
+START TRANSACTION
+/*!*/;
+# at 1534
+# at 1586
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0xd7b2a1e7 	Annotate_rows:
+#Q> UPDATE p SET v='y' WHERE id<3
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0x618113ad 	Table_map: `t1`.`p` mapped to number 18
+# at 1631
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0x060e9722 	Update_rows: table id 18 flags: STMT_END_F
+### UPDATE `t1`.`p`
+### WHERE
+###   @1=1
+###   @2='a'
+### SET
+###   @1=1
+###   @2='y'
+### UPDATE `t1`.`p`
+### WHERE
+###   @1=2
+###   @2='b'
+### SET
+###   @1=2
+###   @2='y'
+# Number of rows: 2
+# at 1693
+#261130 11:36:51 server id 100  end_log_pos 1724 CRC32 0x78a8362d 	Xid = 14
+COMMIT/*!*/;
+# at 1724
+#261130 11:36:51 server id 100  end_log_pos 1766 CRC32 0xb5b3b55b 	GTID 0-100-7 trans
+/*M!100001 SET @@session.gtid_seq_no=7*//*!*/;
+START TRANSACTION
+/*!*/;
+# at 1766
+# at 1813
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0xa5080665 	Annotate_rows:
+#Q> DELETE FROM c WHERE id=1
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0x730a0bef 	Table_map: `t1`.`c` mapped to number 22
+# at 1856
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0x8e69a64e 	Delete_rows: table id 22 flags: STMT_END_F
+### DELETE FROM `t1`.`c`
+### WHERE
+###   @1=1
+###   @2=1
+# Number of rows: 1
+# at 1898
+#261130 11:36:51 server id 100  end_log_pos 1929 CRC32 0x46e1c5ef 	Xid = 15
+COMMIT/*!*/;
+# at 1929
+#261130 11:36:51 server id 100  end_log_pos 1971 CRC32 0xca0520d0 	GTID 0-100-8 trans
+/*M!100001 SET @@session.gtid_seq_no=8*//*!*/;
+START TRANSACTION
+/*!*/;
+# at 1971
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0x354727c5 	Query	thread_id=5	exec_time=0	error_code=0	xid=0
+SET TIMESTAMP=1796038611/*!*/;
+INSERT INTO p VALUES (10,'s')
+/*!*/;
+# at 2065
+#261130 11:36:51 server id 100  end_log_pos 2096 CRC32 0x8e5367d5 	Xid = 17
+COMMIT/*!*/;
+# at 2096
+#261130 11:36:51 server id 100  end_log_pos 2138 CRC32 0x4cde5a55 	GTID 0-100-9 ddl
+/*M!100001 SET @@session.gtid_seq_no=9*//*!*/;
+# at 2138
+#261130 11:36:51 server id 100  end_log_pos 2249 CRC32 0x32efe52a 	Query	thread_id=5	exec_time=0	error_code=0	xid=18
+SET TIMESTAMP=1796038611/*!*/;
+CREATE TABLE m (id INT) ENGINE=MyISAM
+/*!*/;
+# at 2249
+#261130 11:36:51 server id 100  end_log_pos 2291 CRC32 0x12c69202 	GTID 0-100-10
+/*M!100001 SET @@session.gtid_seq_no=10*//*!*/;
+START TRANSACTION
+/*!*/;
+# at 2291
+# at 2342
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0x0d1baae0 	Annotate_rows:
+#Q> INSERT INTO m VALUES (1),(2)
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0x1907e814 	Table_map: `t1`.`m` mapped to number 23
+# at 2384
+#261130 11:36:51 server id 100  end_log_pos 0 CRC32 0x57175d8f 	Write_rows: table id 23 flags: STMT_END_F
+### INSERT INTO `t1`.`m`
+### SET
+###   @1=1
+### INSERT INTO `t1`.`m`
+### SET
+###   @1=2
+# Number of rows: 2
+# at 2427
+#261130 11:36:51 server id 100  end_log_pos 2498 CRC32 0x4440ee00 	Query	thread_id=5	exec_time=0	error_code=0	xid=0
+SET TIMESTAMP=1796038611/*!*/;
+COMMIT
+/*!*/;
+# at 2498
+#261130 11:36:51 server id 100  end_log_pos 2540 CRC32 0x97870d24 	GTID 0-100-11 ddl
+/*M!100001 SET @@session.gtid_seq_no=11*//*!*/;
+# at 2540
+#261130 11:36:51 server id 100  end_log_pos 2671 CRC32 0x4bf353d9 	Query	thread_id=5	exec_time=0	error_code=0	xid=0
+SET TIMESTAMP=1796038611/*!*/;
+GRANT SELECT ON t1.* TO 'u'@'%' IDENTIFIED BY 'pw'
+/*!*/;
+# at 2671
+#261130 11:36:51 server id 100  end_log_pos 2713 CRC32 0x888507f9 	GTID 0-100-12 ddl
+/*M!100001 SET @@session.gtid_seq_no=12*//*!*/;
+# at 2713
+#261130 11:36:51 server id 100  end_log_pos 2817 CRC32 0xdb5fe3b1 	Query	thread_id=5	exec_time=0	error_code=0	xid=22
+SET TIMESTAMP=1796038611/*!*/;
+ALTER TABLE p ADD COLUMN w INT
+/*!*/;
+DELIMITER ;
+# End of log file
+ROLLBACK /* added by mysqlbinlog */;
+/*!50003 SET COMPLETION_TYPE=@OLD_COMPLETION_TYPE*/;
+/*!50530 SET @@SESSION.PSEUDO_SLAVE_MODE=0*/;

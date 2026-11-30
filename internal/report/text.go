@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"binlogsum/internal/model"
+	"binlogsum/internal/parser"
 )
 
 // palette holds the ANSI escape codes used by the text reporter. When color is
@@ -86,6 +87,10 @@ func writeTransactions(w io.Writer, p palette, s *model.Summary) {
 		fmt.Fprintf(w, "  %snone%s\n", p.dim, p.reset)
 		return
 	}
+	if s.QueryLiterals == "short" {
+		fmt.Fprintf(w, "  %sstring literals longer than %d characters in queries are shortened (--query-literals short)%s\n\n",
+			p.dim, parser.LongLiteral, p.reset)
+	}
 	txns := make([]*model.Transaction, len(s.Transactions))
 	copy(txns, s.Transactions)
 	sort.SliceStable(txns, func(i, j int) bool {
@@ -116,6 +121,9 @@ func writeTransactions(w io.Writer, p palette, s *model.Summary) {
 		}
 		if t.Xid != 0 {
 			id += "  " + p.dim + "xid " + p.reset + fmt.Sprint(t.Xid)
+		}
+		if t.XA != "" {
+			id += "  " + p.dim + "xa " + p.reset + t.XA
 		}
 		fmt.Fprintf(w, "  %s#%-*d%s %s  %sserver %s%d%s\n",
 			p.accent, numW, n+1, p.reset, when, p.dim, p.reset, t.ServerID, id)
@@ -161,16 +169,24 @@ func writeTransactions(w io.Writer, p palette, s *model.Summary) {
 		if len(t.TablesReferenced) > 0 {
 			kv("referenced", p.dim+strings.Join(t.TablesReferenced, ", ")+p.reset)
 		}
+		multi := func(label, color, text string) {
+			lines := strings.Split(text, "\n")
+			kv(label, color+lines[0]+p.reset)
+			for _, l := range lines[1:] {
+				fmt.Fprintf(w, "%s%-11s %s%s%s\n", indent, "", color, l, p.reset)
+			}
+		}
 		for qi, q := range t.Queries {
 			label := "query"
 			if len(t.Queries) > 1 {
 				label = fmt.Sprintf("query %d/%d", qi+1, len(t.Queries))
 			}
-			lines := strings.Split(q, "\n")
-			kv(label, p.accent+lines[0]+p.reset)
-			for _, l := range lines[1:] {
-				fmt.Fprintf(w, "%s%-11s %s%s%s\n", indent, "", p.accent, l, p.reset)
-			}
+			multi(label, p.accent, q)
+		}
+		// DDL the server generated and logged in the transaction (CREATE TABLE
+		// ... SELECT), shown apart from the statement as issued.
+		if t.DDLLogged != "" {
+			multi("logged ddl", p.dim, t.DDLLogged)
 		}
 		if n < len(txns)-1 {
 			fmt.Fprintln(w)
@@ -226,6 +242,10 @@ func writeOverview(w io.Writer, p palette, s *model.Summary) {
 		rc += fmt.Sprintf("  %s+ %s statement(s) with unknown row count%s", p.dim, comma(n), p.reset)
 	}
 	row("rows changed", rc)
+	if n := s.UndecodedRowEvents; n > 0 {
+		row("", fmt.Sprintf("%s⚠ %s row events not decoded — rows not counted; decode with mysqlbinlog -v / -vv%s",
+			p.warn, comma(n), p.reset))
+	}
 	if b := s.TotalBytes(); b > 0 {
 		row("txn size", fmt.Sprintf("%s%s%s", p.bytes, humanBytes(b), p.reset))
 	}

@@ -1,0 +1,387 @@
+# The proper term is pseudo_replica_mode, but we use this compatibility alias
+# to make the statement usable on server versions 8.0.24 and older.
+/*!50530 SET @@SESSION.PSEUDO_SLAVE_MODE=1*/;
+/*!50003 SET @OLD_COMPLETION_TYPE=@@COMPLETION_TYPE,COMPLETION_TYPE=0*/;
+DELIMITER /*!*/;
+# at 4
+#261130 19:57:06 server id 2610  end_log_pos 127 CRC32 0x78f97619 	Start: binlog v 4, server v 26.10.0 created 261130 19:57:06
+# at 127
+#261130 19:57:06 server id 2610  end_log_pos 198 CRC32 0x8c1f9594 	Previous-GTIDs
+# c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:1-641363
+# at 198
+#261130 19:57:06 server id 2610  end_log_pos 275 CRC32 0xb6462ea0 	GTID	last_committed=0	sequence_number=1	rbr_only=no	original_committed_timestamp=1796068626129499	immediate_commit_timestamp=1796068626129499	transaction_length=179
+# original_commit_timestamp=1796068626129499 (2026-11-30 19:57:06.129499 UTC)
+# immediate_commit_timestamp=1796068626129499 (2026-11-30 19:57:06.129499 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1796068626129499*//*!*/;
+/*!80014 SET @@session.original_server_version=261000*//*!*/;
+/*!80014 SET @@session.immediate_server_version=261000*//*!*/;
+SET @@SESSION.GTID_NEXT= 'c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:641364'/*!*/;
+# at 275
+#261130 19:57:06 server id 2610  end_log_pos 377 CRC32 0x79132f86 	Query	thread_id=9	exec_time=0	error_code=0	Xid = 5
+SET TIMESTAMP=1796068626/*!*/;
+SET @@session.pseudo_thread_id=9/*!*/;
+SET @@session.foreign_key_checks=1, @@session.sql_auto_is_null=0, @@session.unique_checks=1, @@session.autocommit=1/*!*/;
+SET @@session.sql_mode=1168113696/*!*/;
+SET @@session.auto_increment_increment=1, @@session.auto_increment_offset=1/*!*/;
+/*!\C latin1 *//*!*/;
+SET @@session.character_set_client=8,@@session.collation_connection=8,@@session.collation_server=255/*!*/;
+SET @@session.lc_time_names=0/*!*/;
+SET @@session.collation_database=DEFAULT/*!*/;
+/*!80011 SET @@session.default_collation_for_utf8mb4=255*//*!*/;
+/*!80016 SET @@session.default_table_encryption=0*//*!*/;
+CREATE DATABASE fx
+/*!*/;
+# at 377
+#261130 19:57:06 server id 2610  end_log_pos 454 CRC32 0x253f832c 	GTID	last_committed=1	sequence_number=2	rbr_only=no	original_committed_timestamp=1796068626133572	immediate_commit_timestamp=1796068626133572	transaction_length=218
+# original_commit_timestamp=1796068626133572 (2026-11-30 19:57:06.133572 UTC)
+# immediate_commit_timestamp=1796068626133572 (2026-11-30 19:57:06.133572 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1796068626133572*//*!*/;
+/*!80014 SET @@session.original_server_version=261000*//*!*/;
+/*!80014 SET @@session.immediate_server_version=261000*//*!*/;
+SET @@SESSION.GTID_NEXT= 'c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:641365'/*!*/;
+# at 454
+#261130 19:57:06 server id 2610  end_log_pos 595 CRC32 0x3f39a27d 	Query	thread_id=9	exec_time=0	error_code=0	Xid = 7
+use `fx`/*!*/;
+SET TIMESTAMP=1796068626/*!*/;
+/*!80013 SET @@session.sql_require_primary_key=0*//*!*/;
+CREATE TABLE acct (id INT PRIMARY KEY, bal DECIMAL(10,2))
+/*!*/;
+# at 595
+#261130 19:57:06 server id 2610  end_log_pos 674 CRC32 0xf9273524 	GTID	last_committed=2	sequence_number=3	rbr_only=yes	original_committed_timestamp=1796068626140865	immediate_commit_timestamp=1796068626140865	transaction_length=360
+/*!50718 SET TRANSACTION ISOLATION LEVEL READ COMMITTED*//*!*/;
+# original_commit_timestamp=1796068626140865 (2026-11-30 19:57:06.140865 UTC)
+# immediate_commit_timestamp=1796068626140865 (2026-11-30 19:57:06.140865 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1796068626140865*//*!*/;
+/*!80014 SET @@session.original_server_version=261000*//*!*/;
+/*!80014 SET @@session.immediate_server_version=261000*//*!*/;
+SET @@SESSION.GTID_NEXT= 'c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:641366'/*!*/;
+# at 674
+#261130 19:57:06 server id 2610  end_log_pos 747 CRC32 0x8f7b253b 	Query	thread_id=9	exec_time=0	error_code=0
+SET TIMESTAMP=1796068626/*!*/;
+BEGIN
+/*!*/;
+# at 747
+#261130 19:57:06 server id 2610  end_log_pos 818 CRC32 0x0e82c79d 	Rows_query
+# INSERT INTO acct VALUES (1, 100.00), (2, 50.00)
+# at 818
+#261130 19:57:06 server id 2610  end_log_pos 869 CRC32 0x664d7bb4 	Table_map: `fx`.`acct` mapped to number 85
+# has_generated_invisible_primary_key=0
+# at 869
+#261130 19:57:06 server id 2610  end_log_pos 924 CRC32 0xe76ec0c6 	Write_rows: table id 85 flags: STMT_END_F USE_SQL_FOREIGN_KEY_F
+### INSERT INTO `fx`.`acct`
+### SET
+###   @1=1 /* INT meta=0 nullable=0 is_null=0 */
+###   @2=100.00 /* DECIMAL(10,2) meta=2562 nullable=1 is_null=0 */
+### INSERT INTO `fx`.`acct`
+### SET
+###   @1=2 /* INT meta=0 nullable=0 is_null=0 */
+###   @2=50.00 /* DECIMAL(10,2) meta=2562 nullable=1 is_null=0 */
+# at 924
+#261130 19:57:06 server id 2610  end_log_pos 955 CRC32 0x56e4539f 	Xid = 8
+COMMIT/*!*/;
+# at 955
+#261130 19:57:06 server id 2610  end_log_pos 1034 CRC32 0xb90269d2 	GTID	last_committed=3	sequence_number=4	rbr_only=yes	original_committed_timestamp=1796068626141228	immediate_commit_timestamp=1796068626141228	transaction_length=672
+/*!50718 SET TRANSACTION ISOLATION LEVEL READ COMMITTED*//*!*/;
+# original_commit_timestamp=1796068626141228 (2026-11-30 19:57:06.141228 UTC)
+# immediate_commit_timestamp=1796068626141228 (2026-11-30 19:57:06.141228 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1796068626141228*//*!*/;
+/*!80014 SET @@session.original_server_version=261000*//*!*/;
+/*!80014 SET @@session.immediate_server_version=261000*//*!*/;
+SET @@SESSION.GTID_NEXT= 'c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:641367'/*!*/;
+# at 1034
+#261130 19:57:06 server id 2610  end_log_pos 1141 CRC32 0x019b1dec 	Query	thread_id=9	exec_time=0	error_code=0
+SET TIMESTAMP=1796068626/*!*/;
+XA START X'786665722d31',X'',1
+/*!*/;
+# at 1141
+#261130 19:57:06 server id 2610  end_log_pos 1208 CRC32 0xe61bdbd6 	Rows_query
+# UPDATE acct SET bal = bal - 10 WHERE id = 1
+# at 1208
+#261130 19:57:06 server id 2610  end_log_pos 1259 CRC32 0x343f2b71 	Table_map: `fx`.`acct` mapped to number 85
+# has_generated_invisible_primary_key=0
+# at 1259
+#261130 19:57:06 server id 2610  end_log_pos 1315 CRC32 0xac66508d 	Update_rows: table id 85 flags: STMT_END_F USE_SQL_FOREIGN_KEY_F
+### UPDATE `fx`.`acct`
+### WHERE
+###   @1=1 /* INT meta=0 nullable=0 is_null=0 */
+###   @2=100.00 /* DECIMAL(10,2) meta=2562 nullable=1 is_null=0 */
+### SET
+###   @1=1 /* INT meta=0 nullable=0 is_null=0 */
+###   @2=90.00 /* DECIMAL(10,2) meta=2562 nullable=1 is_null=0 */
+# at 1315
+#261130 19:57:06 server id 2610  end_log_pos 1382 CRC32 0x3f1e7f5d 	Rows_query
+# UPDATE acct SET bal = bal + 10 WHERE id = 2
+# at 1382
+#261130 19:57:06 server id 2610  end_log_pos 1433 CRC32 0xb3cb5587 	Table_map: `fx`.`acct` mapped to number 85
+# has_generated_invisible_primary_key=0
+# at 1433
+#261130 19:57:06 server id 2610  end_log_pos 1489 CRC32 0x978bfded 	Update_rows: table id 85 flags: STMT_END_F USE_SQL_FOREIGN_KEY_F
+### UPDATE `fx`.`acct`
+### WHERE
+###   @1=2 /* INT meta=0 nullable=0 is_null=0 */
+###   @2=50.00 /* DECIMAL(10,2) meta=2562 nullable=1 is_null=0 */
+### SET
+###   @1=2 /* INT meta=0 nullable=0 is_null=0 */
+###   @2=60.00 /* DECIMAL(10,2) meta=2562 nullable=1 is_null=0 */
+# at 1489
+#261130 19:57:06 server id 2610  end_log_pos 1585 CRC32 0x50fa9e9a 	Query	thread_id=9	exec_time=0	error_code=0
+SET TIMESTAMP=1796068626/*!*/;
+XA END X'786665722d31',X'',1
+/*!*/;
+# at 1585
+#261130 19:57:06 server id 2610  end_log_pos 1627 CRC32 0xdd0f56de 	XA PREPARE X'786665722d31',X'',1
+XA PREPARE X'786665722d31',X'',1
+/*!*/;
+# at 1627
+#261130 19:57:06 server id 2610  end_log_pos 1704 CRC32 0x9f9f563f 	GTID	last_committed=4	sequence_number=5	rbr_only=no	original_committed_timestamp=1796068626141297	immediate_commit_timestamp=1796068626141297	transaction_length=176
+# original_commit_timestamp=1796068626141297 (2026-11-30 19:57:06.141297 UTC)
+# immediate_commit_timestamp=1796068626141297 (2026-11-30 19:57:06.141297 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1796068626141297*//*!*/;
+/*!80014 SET @@session.original_server_version=261000*//*!*/;
+/*!80014 SET @@session.immediate_server_version=261000*//*!*/;
+SET @@SESSION.GTID_NEXT= 'c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:641368'/*!*/;
+# at 1704
+#261130 19:57:06 server id 2610  end_log_pos 1803 CRC32 0x91bfb8e5 	Query	thread_id=9	exec_time=0	error_code=0
+SET TIMESTAMP=1796068626/*!*/;
+XA COMMIT X'786665722d31',X'',1
+/*!*/;
+# at 1803
+#261130 19:57:06 server id 2610  end_log_pos 1882 CRC32 0x90a2218c 	GTID	last_committed=5	sequence_number=6	rbr_only=yes	original_committed_timestamp=1796068626141426	immediate_commit_timestamp=1796068626141426	transaction_length=508
+/*!50718 SET TRANSACTION ISOLATION LEVEL READ COMMITTED*//*!*/;
+# original_commit_timestamp=1796068626141426 (2026-11-30 19:57:06.141426 UTC)
+# immediate_commit_timestamp=1796068626141426 (2026-11-30 19:57:06.141426 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1796068626141426*//*!*/;
+/*!80014 SET @@session.original_server_version=261000*//*!*/;
+/*!80014 SET @@session.immediate_server_version=261000*//*!*/;
+SET @@SESSION.GTID_NEXT= 'c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:641369'/*!*/;
+# at 1882
+#261130 19:57:06 server id 2610  end_log_pos 1996 CRC32 0xaa5ca7c1 	Query	thread_id=9	exec_time=0	error_code=0
+SET TIMESTAMP=1796068626/*!*/;
+XA START X'786665722d32',X'6272616e63682d62',7
+/*!*/;
+# at 1996
+#261130 19:57:06 server id 2610  end_log_pos 2053 CRC32 0xf6d54a5c 	Rows_query
+# INSERT INTO acct VALUES (3, 1.00)
+# at 2053
+#261130 19:57:06 server id 2610  end_log_pos 2104 CRC32 0xab39ae48 	Table_map: `fx`.`acct` mapped to number 85
+# has_generated_invisible_primary_key=0
+# at 2104
+#261130 19:57:06 server id 2610  end_log_pos 2149 CRC32 0xf0856158 	Write_rows: table id 85 flags: STMT_END_F USE_SQL_FOREIGN_KEY_F
+### INSERT INTO `fx`.`acct`
+### SET
+###   @1=3 /* INT meta=0 nullable=0 is_null=0 */
+###   @2=1.00 /* DECIMAL(10,2) meta=2562 nullable=1 is_null=0 */
+# at 2149
+#261130 19:57:06 server id 2610  end_log_pos 2261 CRC32 0xd281a35b 	Query	thread_id=9	exec_time=0	error_code=0
+SET TIMESTAMP=1796068626/*!*/;
+XA END X'786665722d32',X'6272616e63682d62',7
+/*!*/;
+# at 2261
+#261130 19:57:06 server id 2610  end_log_pos 2311 CRC32 0x736ec5d8 	XA PREPARE X'786665722d32',X'6272616e63682d62',7
+XA COMMIT X'786665722d32',X'6272616e63682d62',7 ONE PHASE
+/*!*/;
+# at 2311
+#261130 19:57:06 server id 2610  end_log_pos 2390 CRC32 0x6afff584 	GTID	last_committed=6	sequence_number=7	rbr_only=yes	original_committed_timestamp=1796068626141583	immediate_commit_timestamp=1796068626141583	transaction_length=464
+/*!50718 SET TRANSACTION ISOLATION LEVEL READ COMMITTED*//*!*/;
+# original_commit_timestamp=1796068626141583 (2026-11-30 19:57:06.141583 UTC)
+# immediate_commit_timestamp=1796068626141583 (2026-11-30 19:57:06.141583 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1796068626141583*//*!*/;
+/*!80014 SET @@session.original_server_version=261000*//*!*/;
+/*!80014 SET @@session.immediate_server_version=261000*//*!*/;
+SET @@SESSION.GTID_NEXT= 'c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:641370'/*!*/;
+# at 2390
+#261130 19:57:06 server id 2610  end_log_pos 2488 CRC32 0x44da5f19 	Query	thread_id=9	exec_time=0	error_code=0
+SET TIMESTAMP=1796068626/*!*/;
+XA START X'786665722d33',X'',1
+/*!*/;
+# at 2488
+#261130 19:57:06 server id 2610  end_log_pos 2541 CRC32 0xef471735 	Rows_query
+# DELETE FROM acct WHERE id = 3
+# at 2541
+#261130 19:57:06 server id 2610  end_log_pos 2592 CRC32 0x1c0919fc 	Table_map: `fx`.`acct` mapped to number 85
+# has_generated_invisible_primary_key=0
+# at 2592
+#261130 19:57:06 server id 2610  end_log_pos 2637 CRC32 0xd8ad2aeb 	Delete_rows: table id 85 flags: STMT_END_F USE_SQL_FOREIGN_KEY_F
+### DELETE FROM `fx`.`acct`
+### WHERE
+###   @1=3 /* INT meta=0 nullable=0 is_null=0 */
+###   @2=1.00 /* DECIMAL(10,2) meta=2562 nullable=1 is_null=0 */
+# at 2637
+#261130 19:57:06 server id 2610  end_log_pos 2733 CRC32 0xe3796637 	Query	thread_id=9	exec_time=0	error_code=0
+SET TIMESTAMP=1796068626/*!*/;
+XA END X'786665722d33',X'',1
+/*!*/;
+# at 2733
+#261130 19:57:06 server id 2610  end_log_pos 2775 CRC32 0xf2967dec 	XA PREPARE X'786665722d33',X'',1
+XA PREPARE X'786665722d33',X'',1
+/*!*/;
+# at 2775
+#261130 19:57:06 server id 2610  end_log_pos 2852 CRC32 0xa41d734e 	GTID	last_committed=7	sequence_number=8	rbr_only=no	original_committed_timestamp=1796068626141626	immediate_commit_timestamp=1796068626141626	transaction_length=178
+# original_commit_timestamp=1796068626141626 (2026-11-30 19:57:06.141626 UTC)
+# immediate_commit_timestamp=1796068626141626 (2026-11-30 19:57:06.141626 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1796068626141626*//*!*/;
+/*!80014 SET @@session.original_server_version=261000*//*!*/;
+/*!80014 SET @@session.immediate_server_version=261000*//*!*/;
+SET @@SESSION.GTID_NEXT= 'c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:641371'/*!*/;
+# at 2852
+#261130 19:57:06 server id 2610  end_log_pos 2953 CRC32 0x2114ef7f 	Query	thread_id=9	exec_time=0	error_code=0
+SET TIMESTAMP=1796068626/*!*/;
+XA ROLLBACK X'786665722d33',X'',1
+/*!*/;
+# at 2953
+#261130 19:57:06 server id 2610  end_log_pos 3032 CRC32 0x8a53b78c 	GTID	last_committed=8	sequence_number=9	rbr_only=no	original_committed_timestamp=1796068626144515	immediate_commit_timestamp=1796068626144515	transaction_length=544
+# original_commit_timestamp=1796068626144515 (2026-11-30 19:57:06.144515 UTC)
+# immediate_commit_timestamp=1796068626144515 (2026-11-30 19:57:06.144515 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1796068626144515*//*!*/;
+/*!80014 SET @@session.original_server_version=261000*//*!*/;
+/*!80014 SET @@session.immediate_server_version=261000*//*!*/;
+SET @@SESSION.GTID_NEXT= 'c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:641372'/*!*/;
+# at 3032
+#261130 19:57:06 server id 2610  end_log_pos 3105 CRC32 0x461d9dc0 	Query	thread_id=9	exec_time=0	error_code=0
+SET TIMESTAMP=1796068626/*!*/;
+BEGIN
+/*!*/;
+# at 3105
+#261130 19:57:06 server id 2610  end_log_pos 3277 CRC32 0x20a1664e 	Query	thread_id=9	exec_time=0	error_code=0
+SET TIMESTAMP=1796068626/*!*/;
+/*!80013 SET @@session.sql_require_primary_key=0*//*!*/;
+CREATE TABLE `acct_copy` (
+  `id` int NOT NULL,
+  `bal` decimal(10,2) DEFAULT NULL
+) START TRANSACTION
+/*!*/;
+# at 3277
+#261130 19:57:06 server id 2610  end_log_pos 3345 CRC32 0x4c3f8908 	Rows_query
+# CREATE TABLE acct_copy AS SELECT * FROM acct
+# at 3345
+#261130 19:57:06 server id 2610  end_log_pos 3401 CRC32 0x28f026cc 	Table_map: `fx`.`acct_copy` mapped to number 87
+# has_generated_invisible_primary_key=0
+# at 3401
+#261130 19:57:06 server id 2610  end_log_pos 3466 CRC32 0xefb92be4 	Write_rows: table id 87 flags: STMT_END_F USE_SQL_FOREIGN_KEY_F
+### INSERT INTO `fx`.`acct_copy`
+### SET
+###   @1=1 /* INT meta=0 nullable=0 is_null=0 */
+###   @2=90.00 /* DECIMAL(10,2) meta=2562 nullable=1 is_null=0 */
+### INSERT INTO `fx`.`acct_copy`
+### SET
+###   @1=2 /* INT meta=0 nullable=0 is_null=0 */
+###   @2=60.00 /* DECIMAL(10,2) meta=2562 nullable=1 is_null=0 */
+### INSERT INTO `fx`.`acct_copy`
+### SET
+###   @1=3 /* INT meta=0 nullable=0 is_null=0 */
+###   @2=1.00 /* DECIMAL(10,2) meta=2562 nullable=1 is_null=0 */
+# at 3466
+#261130 19:57:06 server id 2610  end_log_pos 3497 CRC32 0x576596c5 	Xid = 24
+COMMIT/*!*/;
+# at 3497
+#261130 19:57:06 server id 2610  end_log_pos 3576 CRC32 0xbbf5134b 	GTID	last_committed=9	sequence_number=10	rbr_only=no	original_committed_timestamp=1796068626149479	immediate_commit_timestamp=1796068626149479	transaction_length=313
+# original_commit_timestamp=1796068626149479 (2026-11-30 19:57:06.149479 UTC)
+# immediate_commit_timestamp=1796068626149479 (2026-11-30 19:57:06.149479 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1796068626149479*//*!*/;
+/*!80014 SET @@session.original_server_version=261000*//*!*/;
+/*!80014 SET @@session.immediate_server_version=261000*//*!*/;
+SET @@SESSION.GTID_NEXT= 'c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:641373'/*!*/;
+# at 3576
+#261130 19:57:06 server id 2610  end_log_pos 3810 CRC32 0x9e953fbd 	Query	thread_id=9	exec_time=0	error_code=0	Xid = 25
+SET TIMESTAMP=1796068626.144661/*!*/;
+SET @@session.time_zone='SYSTEM'/*!*/;
+CREATE USER 'app'@'%' IDENTIFIED WITH 'caching_sha2_password' AS '$A$00A$C<9XG8p3Wtx5	PzygGN9axo3Ru2hXyDoX7DP2bkNDOdT0AYKrK3yN1u7'
+/*!*/;
+# at 3810
+#261130 19:57:06 server id 2610  end_log_pos 3889 CRC32 0xcbcef9db 	GTID	last_committed=10	sequence_number=11	rbr_only=no	original_committed_timestamp=1796068626150665	immediate_commit_timestamp=1796068626150665	transaction_length=313
+# original_commit_timestamp=1796068626150665 (2026-11-30 19:57:06.150665 UTC)
+# immediate_commit_timestamp=1796068626150665 (2026-11-30 19:57:06.150665 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1796068626150665*//*!*/;
+/*!80014 SET @@session.original_server_version=261000*//*!*/;
+/*!80014 SET @@session.immediate_server_version=261000*//*!*/;
+SET @@SESSION.GTID_NEXT= 'c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:641374'/*!*/;
+# at 3889
+#261130 19:57:06 server id 2610  end_log_pos 4123 CRC32 0x024bd95d 	Query	thread_id=9	exec_time=0	error_code=0	Xid = 26
+SET TIMESTAMP=1796068626.149563/*!*/;
+ALTER USER 'app'@'%' IDENTIFIED WITH 'caching_sha2_password' AS '$A$00A$	j#,&@3rJZ	.h(\'F%{RhFGUGrh0Ki4LgYudiFWlBJAgoxvcJdC7kZFVTLx4t3'
+/*!*/;
+# at 4123
+#261130 19:57:06 server id 2610  end_log_pos 4200 CRC32 0x4e9e8b08 	GTID	last_committed=11	sequence_number=12	rbr_only=no	original_committed_timestamp=1796068626150923	immediate_commit_timestamp=1796068626150923	transaction_length=182
+# original_commit_timestamp=1796068626150923 (2026-11-30 19:57:06.150923 UTC)
+# immediate_commit_timestamp=1796068626150923 (2026-11-30 19:57:06.150923 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1796068626150923*//*!*/;
+/*!80014 SET @@session.original_server_version=261000*//*!*/;
+/*!80014 SET @@session.immediate_server_version=261000*//*!*/;
+SET @@SESSION.GTID_NEXT= 'c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:641375'/*!*/;
+# at 4200
+#261130 19:57:06 server id 2610  end_log_pos 4305 CRC32 0xc7357b16 	Query	thread_id=9	exec_time=0	error_code=0	Xid = 27
+SET TIMESTAMP=1796068626/*!*/;
+CREATE ROLE 'reader'
+/*!*/;
+# at 4305
+#261130 19:57:06 server id 2610  end_log_pos 4382 CRC32 0x033bd1c6 	GTID	last_committed=12	sequence_number=13	rbr_only=no	original_committed_timestamp=1796068626151054	immediate_commit_timestamp=1796068626151054	transaction_length=219
+# original_commit_timestamp=1796068626151054 (2026-11-30 19:57:06.151054 UTC)
+# immediate_commit_timestamp=1796068626151054 (2026-11-30 19:57:06.151054 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1796068626151054*//*!*/;
+/*!80014 SET @@session.original_server_version=261000*//*!*/;
+/*!80014 SET @@session.immediate_server_version=261000*//*!*/;
+SET @@SESSION.GTID_NEXT= 'c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:641376'/*!*/;
+# at 4382
+#261130 19:57:06 server id 2610  end_log_pos 4524 CRC32 0x13379d58 	Query	thread_id=9	exec_time=0	error_code=0	Xid = 28
+SET TIMESTAMP=1796068626/*!*/;
+GRANT SELECT ON `fx`.* TO 'reader'@'%'
+/*!*/;
+# at 4524
+#261130 19:57:06 server id 2610  end_log_pos 4601 CRC32 0xc3530688 	GTID	last_committed=13	sequence_number=14	rbr_only=no	original_committed_timestamp=1796068626151329	immediate_commit_timestamp=1796068626151329	transaction_length=197
+# original_commit_timestamp=1796068626151329 (2026-11-30 19:57:06.151329 UTC)
+# immediate_commit_timestamp=1796068626151329 (2026-11-30 19:57:06.151329 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1796068626151329*//*!*/;
+/*!80014 SET @@session.original_server_version=261000*//*!*/;
+/*!80014 SET @@session.immediate_server_version=261000*//*!*/;
+SET @@SESSION.GTID_NEXT= 'c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:641377'/*!*/;
+# at 4601
+#261130 19:57:06 server id 2610  end_log_pos 4721 CRC32 0xbdbf00bf 	Query	thread_id=9	exec_time=0	error_code=0	Xid = 29
+SET TIMESTAMP=1796068626/*!*/;
+RENAME USER 'app'@'%' TO 'app2'@'%'
+/*!*/;
+# at 4721
+#261130 19:57:06 server id 2610  end_log_pos 4798 CRC32 0x05c25d39 	GTID	last_committed=14	sequence_number=15	rbr_only=no	original_committed_timestamp=1796068626151553	immediate_commit_timestamp=1796068626151553	transaction_length=182
+# original_commit_timestamp=1796068626151553 (2026-11-30 19:57:06.151553 UTC)
+# immediate_commit_timestamp=1796068626151553 (2026-11-30 19:57:06.151553 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1796068626151553*//*!*/;
+/*!80014 SET @@session.original_server_version=261000*//*!*/;
+/*!80014 SET @@session.immediate_server_version=261000*//*!*/;
+SET @@SESSION.GTID_NEXT= 'c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:641378'/*!*/;
+# at 4798
+#261130 19:57:06 server id 2610  end_log_pos 4903 CRC32 0x8ea865e3 	Query	thread_id=9	exec_time=0	error_code=0	Xid = 30
+SET TIMESTAMP=1796068626/*!*/;
+DROP USER 'app2'@'%'
+/*!*/;
+# at 4903
+#261130 19:57:06 server id 2610  end_log_pos 4980 CRC32 0x4c6ddec2 	GTID	last_committed=15	sequence_number=16	rbr_only=no	original_committed_timestamp=1796068626151743	immediate_commit_timestamp=1796068626151743	transaction_length=180
+# original_commit_timestamp=1796068626151743 (2026-11-30 19:57:06.151743 UTC)
+# immediate_commit_timestamp=1796068626151743 (2026-11-30 19:57:06.151743 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1796068626151743*//*!*/;
+/*!80014 SET @@session.original_server_version=261000*//*!*/;
+/*!80014 SET @@session.immediate_server_version=261000*//*!*/;
+SET @@SESSION.GTID_NEXT= 'c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:641379'/*!*/;
+# at 4980
+#261130 19:57:06 server id 2610  end_log_pos 5083 CRC32 0x70fa7f42 	Query	thread_id=9	exec_time=0	error_code=0	Xid = 31
+SET TIMESTAMP=1796068626/*!*/;
+DROP ROLE 'reader'
+/*!*/;
+# at 5083
+#261130 19:57:06 server id 2610  end_log_pos 5160 CRC32 0xa0bfbd33 	GTID	last_committed=16	sequence_number=17	rbr_only=no	original_committed_timestamp=1796068626153932	immediate_commit_timestamp=1796068626153932	transaction_length=175
+# original_commit_timestamp=1796068626153932 (2026-11-30 19:57:06.153932 UTC)
+# immediate_commit_timestamp=1796068626153932 (2026-11-30 19:57:06.153932 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1796068626153932*//*!*/;
+/*!80014 SET @@session.original_server_version=261000*//*!*/;
+/*!80014 SET @@session.immediate_server_version=261000*//*!*/;
+SET @@SESSION.GTID_NEXT= 'c80bbb6a-ecec-11f1-8dc0-b674b5ea9f72:641380'/*!*/;
+# at 5160
+#261130 19:57:06 server id 2610  end_log_pos 5258 CRC32 0x3aa071c8 	Query	thread_id=9	exec_time=0	error_code=0	Xid = 32
+SET TIMESTAMP=1796068626/*!*/;
+DROP DATABASE fx
+/*!*/;
+# at 5258
+#261130 19:57:06 server id 2610  end_log_pos 5302 CRC32 0xd3c132e8 	Rotate to binlog.000005  pos: 4
+SET @@SESSION.GTID_NEXT= 'AUTOMATIC' /* added by mysqlbinlog */ /*!*/;
+DELIMITER ;
+# End of log file
+/*!50003 SET COMPLETION_TYPE=@OLD_COMPLETION_TYPE*/;
+/*!50530 SET @@SESSION.PSEUDO_SLAVE_MODE=0*/;

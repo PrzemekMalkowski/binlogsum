@@ -18,11 +18,40 @@ static binary.
   </tr>
 </table>
 
-> The image above is an example view of the web UI. For a **live, interactive
-> example**, download [`docs/example-snapshot.html`](docs/example-snapshot.html)
-> and open it in a browser — it is a self-contained snapshot produced by
-> `binlogsum --mode snapshot` (drag on the histogram to zoom, click a row for
-> details, sort the table columns).
+> The image above is an example view of the web UI. **[Open the live, interactive
+> example](https://przemekmalkowski.github.io/binlogsum/examples/mysql-26.10.binlog.html)**
+> — a self-contained snapshot (`binlogsum --mode snapshot`) of a 1-hour, ~1 GB
+> MySQL 26.10 binary log from a mixed sysbench / Sakila / airportdb workload with
+> `binlog_rows_query_log_events` on: 641k transactions and 3.5M row changes,
+> plus DDL, DCL, XA, `CREATE TABLE … SELECT`, a STATEMENT-format session, a
+> half-million-row transaction and an auto-increment exhaustion incident. Drag
+> on the histogram to zoom, click a row for details, sort the table columns.
+> (It is ~40 MB, so give it a few seconds to load.)
+
+## Quick start
+
+Download a ready-made binary for your platform from the
+[latest release](https://github.com/PrzemekMalkowski/binlogsum/releases/latest)
+— Linux, macOS and Windows, each for amd64 and arm64:
+
+```sh
+VER=0.2.2 OS=linux ARCH=amd64        # OS: linux | darwin | windows   ARCH: amd64 | arm64
+curl -LO https://github.com/PrzemekMalkowski/binlogsum/releases/download/v$VER/binlogsum_${VER}_${OS}_${ARCH}.tar.gz
+tar xzf binlogsum_${VER}_${OS}_${ARCH}.tar.gz binlogsum   # binlogsum.exe on Windows
+./binlogsum --version
+```
+
+Optionally verify the download against the release's `checksums.txt`
+(`sha256sum -c --ignore-missing checksums.txt`). Each archive also holds the
+README, LICENSE and CHANGELOG. If you downloaded it with a browser on macOS,
+clear the quarantine flag first: `xattr -d com.apple.quarantine binlogsum`.
+
+Then point it at a decoded binary log:
+
+```sh
+mysqlbinlog --base64-output=DECODE-ROWS -vv mysql-bin.000123 | ./binlogsum                 # terminal report
+mysqlbinlog --base64-output=DECODE-ROWS -vv mysql-bin.000123 | ./binlogsum -m snapshot -o report.html
+```
 
 ## Why
 
@@ -32,7 +61,7 @@ spikes happened, or what DDL ran. `binlogsum` answers those questions, which is
 handy when investigating replication lag, bloated transactions, or "what on
 earth happened to this server between 10:00 and 10:05".
 
-## Install
+## Build from source
 
 ```sh
 git clone https://github.com/PrzemekMalkowski/binlogsum.git
@@ -63,8 +92,10 @@ MariaDB's `mariadb-binlog` output alike (for MariaDB, decode with the
 
 > **Tip:** enable `binlog_rows_query_log_events` (MySQL) on the server to have
 > the original SQL of each row-based statement recorded alongside the row
-> images; `binlogsum` will then show it in the transaction detail. MariaDB's
-> equivalent, `binlog_annotate_row_events`, is on by default.
+> images, and decode with **`-vv`** (MySQL's `mysqlbinlog` prints these
+> `Rows_query` events only at that verbosity); `binlogsum` will then show the
+> SQL in the transaction detail. MariaDB's equivalent,
+> `binlog_annotate_row_events`, is on by default and shown with `-v`.
 
 ### Modes
 
@@ -87,8 +118,12 @@ binlogsum --mode snapshot --out report.html    # self-contained interactive HTML
 - **snapshot** — writes the entire interactive UI with the data embedded into a
   single HTML file (no server needed) — good for attaching an analysis to a
   ticket or sharing it. The default download name is derived from the source
-  binlog name. The data is embedded gzip-compressed and unpacked by the
-  browser itself (any current Chrome, Edge, Firefox or Safari).
+  binlog name. The data is embedded in a compact columnar form, gzip-compressed,
+  and unpacked by the browser itself (any current Chrome, Edge, Firefox or
+  Safari): a 1 GB / 640k-transaction binlog makes a ~3 MB snapshot (more when
+  decoded with `-vv`, as the SQL text of every statement is kept — add
+  `--query-literals short` to shorten long string literals in it: on that
+  binlog, 92 MB → 41 MB).
 
 ### Options
 
@@ -101,6 +136,9 @@ binlogsum --mode snapshot --out report.html    # self-contained interactive HTML
     --top N         tables shown in the "most-updated" list (default 10)
     --full          text mode: list every table and every transaction with
                     its details (tables, rows, size, positions, SQL)
+    --query-literals full|short
+                    keep string literals in captured SQL in full (default), or
+                    shorten those over 40 characters to their first 16 + "…"
     --no-color      disable ANSI colors in text mode
 -v, --version       print version and exit
 -h, --help          show help
@@ -110,7 +148,7 @@ binlogsum --mode snapshot --out report.html    # self-contained interactive HTML
 
 ```
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- binlogsum 0.2.1   source: stdin
+ binlogsum 0.2.2   source: stdin
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   time frame       2026-06-22 23:12:01  →  2026-06-22 23:14:01  (2m 0s)
   server           MySQL 8.4.7-7
@@ -163,13 +201,15 @@ binlogsum --mode snapshot --out report.html    # self-contained interactive HTML
 Header / overview: time frame, server flavor and version, event count per
 `server_id`, GTID range, Xid range, total events and a per-query-type tally
 (INSERT / REPLACE / UPDATE / DELETE / CREATE / ALTER / DROP / TRUNCATE / RENAME,
-the DCL statements GRANT / REVOKE / SET PASSWORD, and FLUSH / ANALYZE / OPTIMIZE /
-REPAIR), and the most-updated tables sorted by rows changed. Row-based changes
+the DCL statements GRANT / REVOKE / SET PASSWORD and account management —
+CREATE / ALTER / DROP / RENAME USER, CREATE / DROP ROLE —, XA COMMIT /
+XA ROLLBACK, and FLUSH / ANALYZE / OPTIMIZE / REPAIR), and the most-updated tables sorted by rows changed. Row-based changes
 count once per row image; STATEMENT-format DML counts once per statement.
 
-Per transaction: byte size (delta between the `# at` position after
-`BEGIN` / `START TRANSACTION` and after `COMMIT`; for a standalone statement, the
-size of its event), the tables it modified and — separately — any tables it only
+Per transaction: byte size — everything it occupies in the binlog, from its GTID
+event (or, without GTIDs, its `BEGIN` / statement event) through the end of its
+`COMMIT` / `Xid` event, so the sizes of all transactions add up to the log size
+less its header —, the tables it modified and — separately — any tables it only
 *referenced*, rows inserted/updated/deleted, statement kind and table, the
 original SQL when available, and timestamps. DDL and DCL statements are surfaced
 as their own entries so they are searchable in the web UI.
@@ -187,6 +227,19 @@ of each row-based statement (logged as a `Rows_query` event) is attached to its
 transaction and shown in the web UI's transaction detail. DDL and DCL statements
 (e.g. `ALTER`, `CREATE`, `GRANT`, `REVOKE`) carry their statement text the same
 way.
+
+**XA transactions.** The first phase (`XA START` … `XA END`, `XA PREPARE`) is
+one binlog transaction holding the row changes, marked *xa prepare*; the later
+`XA COMMIT` / `XA ROLLBACK` is its own (GTID) entry. Both carry the XA xid,
+shown decoded (e.g. `'xfer-1'`). A one-phase commit stays a single entry. Rows of
+a prepared transaction that is later rolled back are still counted: they are in
+the binlog, and replicas apply them in the prepare phase.
+
+**CREATE TABLE … SELECT.** In ROW format it is logged as one transaction holding
+a server-generated `CREATE TABLE … (columns) START TRANSACTION` (what replicas
+execute) and the copied rows; it is shown as such, with the DDL attributed to
+the new table. The statement as issued (with `-vv` / `Rows_query`) is its
+query; the generated DDL is shown separately as *DDL as logged*.
 
 **STATEMENT format.** A STATEMENT-format DML statement is attributed to its
 target table and transaction (the `stmt` column) and its SQL is kept. Rows are

@@ -39,7 +39,7 @@ type Transaction struct {
 	EndPos    int64     `json:"end_pos"`
 	SizeBytes int64     `json:"size_bytes"` // valid only when SizeKnown
 	SizeKnown bool      `json:"size_known"` // false when the binlog positions do not bound it
-	Format    string    `json:"format"`     // "ROW", "STATEMENT", "DDL", "DCL" or "ADMIN"
+	Format    string    `json:"format"`     // "ROW", "STATEMENT", "DDL", "DCL", "ADMIN" or "XA"
 	StartTime time.Time `json:"start_time"`
 	EndTime   time.Time `json:"end_time"`
 	Inserted  int       `json:"inserted"`
@@ -47,6 +47,13 @@ type Transaction struct {
 	Deleted   int       `json:"deleted"`
 	DDL       int       `json:"ddl,omitempty"`
 	DDLKind   string    `json:"ddl_kind,omitempty"`
+	XA        string    `json:"xa,omitempty"` // xid of an XA transaction (XA PREPARE / COMMIT / ROLLBACK)
+	// DDLLogged is DDL the server logged inside the transaction, as opposed to
+	// the original SQL in Queries: for CREATE TABLE ... SELECT in ROW format,
+	// the generated "CREATE TABLE t (<columns>) START TRANSACTION" that
+	// replicas execute, while Queries holds the statement as issued (from the
+	// Rows_query / Annotate_rows event, when logged).
+	DDLLogged string `json:"ddl_logged,omitempty"`
 	// Stmts is the number of DML statements logged in STATEMENT format;
 	// StmtsNoRows of those (UPDATE, DELETE, INSERT ... SELECT, ...) have an
 	// affected-row count the binlog does not record.
@@ -62,20 +69,27 @@ func (t *Transaction) RowsChanged() int { return t.Inserted + t.Updated + t.Dele
 
 // Summary is the complete result of analysing a decoded binary log.
 type Summary struct {
-	ToolVersion   string         `json:"tool_version"`
-	Source        string         `json:"source"`
-	FirstTime     time.Time      `json:"first_time"`
-	LastTime      time.Time      `json:"last_time"`
-	HasTime       bool           `json:"has_time"`
-	ServerVersion string         `json:"server_version"`
-	Flavor        string         `json:"flavor"`
-	ServerIDs     map[int]int    `json:"server_ids"`
-	GTIDFirst     string         `json:"gtid_first,omitempty"`
-	GTIDLast      string         `json:"gtid_last,omitempty"`
-	XidMin        int64          `json:"xid_min"`
-	XidMax        int64          `json:"xid_max"`
-	HasXid        bool           `json:"has_xid"`
-	TotalEvents   int            `json:"total_events"`
+	ToolVersion   string      `json:"tool_version"`
+	Source        string      `json:"source"`
+	FirstTime     time.Time   `json:"first_time"`
+	LastTime      time.Time   `json:"last_time"`
+	HasTime       bool        `json:"has_time"`
+	ServerVersion string      `json:"server_version"`
+	Flavor        string      `json:"flavor"`
+	ServerIDs     map[int]int `json:"server_ids"`
+	GTIDFirst     string      `json:"gtid_first,omitempty"`
+	GTIDLast      string      `json:"gtid_last,omitempty"`
+	XidMin        int64       `json:"xid_min"`
+	XidMax        int64       `json:"xid_max"`
+	HasXid        bool        `json:"has_xid"`
+	TotalEvents   int         `json:"total_events"`
+	// UndecodedRowEvents counts row events (Write/Update/Delete_rows) without
+	// any "### " row image: the log was decoded without -v, so their rows
+	// cannot be counted.
+	UndecodedRowEvents int `json:"undecoded_row_events,omitempty"`
+	// QueryLiterals is "short" when long string literals in the captured SQL
+	// were shortened (--query-literals short), "" when kept in full.
+	QueryLiterals string         `json:"query_literals,omitempty"`
 	QueryCounts   map[string]int `json:"query_counts"`
 	Tables        []*TableStat   `json:"tables"`
 	Transactions  []*Transaction `json:"transactions"`

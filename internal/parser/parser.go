@@ -24,8 +24,10 @@ package parser
 import (
 	"bufio"
 	"bytes"
+	"encoding/hex"
 	"io"
 	"sort"
+	"strings"
 	"time"
 
 	"binlogsum/internal/model"
@@ -100,12 +102,12 @@ func Parse(r io.Reader, sourceName, toolVersion string) (*model.Summary, error) 
 
 // txnState carries both the public transaction and parser-only bookkeeping.
 type txnState struct {
-	txn        *model.Transaction
-	tables     map[string]bool // tables actually modified (from "### " row images)
-	mapped     map[string]bool // every Table_map'd table (incl. FK-referenced)
-	awaitStart bool            // next "# at" sets StartPos
-	committed  bool            // COMMIT/ROLLBACK seen; next "# at" closes it
-	curTable   string
+	txn       *model.Transaction
+	tables    map[string]bool // tables actually modified (from "### " row images)
+	mapped    map[string]bool // every Table_map'd table (incl. FK-referenced)
+	committed bool            // COMMIT/ROLLBACK/XA PREPARE seen; next "# at" closes it
+	xa        bool            // opened by XA START
+	curTable  string
 }
 
 type parserState struct {
@@ -120,8 +122,16 @@ type parserState struct {
 	curTime     time.Time
 	curTimeOK   bool
 	lastAt      int64
-	lastEndPos  int64 // last non-zero end_log_pos seen in an event header
-	txnIndex    int
+	// Row events of one statement are buffered by mysqlbinlog -v and their row
+	// images printed after the last one (flagged STMT_END_F). rowEvGroup counts
+	// the statement's row events not yet followed by any "### " line;
+	// rowEvPending is set once its STMT_END_F event has been seen.
+	rowEvGroup   int
+	rowEvPending bool
+	evAt         int64 // position of the event whose header was seen last
+	gtidAt       int64 // position of the pending GTID event, or 0
+	lastEndPos   int64 // last non-zero end_log_pos seen in an event header
+	txnIndex     int
 
 	gtidSeen []string
 	xids     []int64
@@ -132,12 +142,13 @@ type parserState struct {
 	annotate     bool   // the query being collected is MariaDB's Annotate_rows ("#Q> <sql>")
 	rowsQueryBuf []byte // accumulates the current Rows_query text
 
-	capTxn   *model.Transaction // txn the statement being captured belongs to, or nil
-	capBuf   []byte             // accumulates a multi-line statement (capped)
-	capTotal int                // full length of the captured statement
-	capDML   string             // DML kind ("INSERT", ...) when capturing DML, else ""
-	capTable string             // target table of the DML statement
-	capVals  valuesCounter      // counts VALUES tuples of an INSERT/REPLACE
+	capTxn    *model.Transaction // txn the statement being captured belongs to, or nil
+	capLogged bool               // the capture is server-logged DDL inside a transaction (DDLLogged)
+	capBuf    []byte             // accumulates a multi-line statement (capped)
+	capTotal  int                // full length of the captured statement
+	capDML    string             // DML kind ("INSERT", ...) when capturing DML, else ""
+	capTable  string             // target table of the DML statement
+	capVals   valuesCounter      // counts VALUES tuples of an INSERT/REPLACE
 
 	// sizeTxn is a standalone statement transaction (DDL/DCL/autocommitted DML)
 	// whose size is bounded by the next "# at" marker.
@@ -193,9 +204,6 @@ func (p *parserState) line(b []byte) {
 			}
 			if p.cur != nil && p.cur.committed && p.cur.txn.EndPos == 0 {
 				p.closeTxn(pos)
-			} else if p.cur != nil && p.cur.awaitStart {
-				p.cur.txn.StartPos = pos
-				p.cur.awaitStart = false
 			}
 			return
 		}
@@ -216,6 +224,7 @@ func (p *parserState) line(b []byte) {
 // itself ("### UPDATE `db`.`tbl`"), which is authoritative: a single
 // transaction routinely touches many tables, and the line names the exact one.
 func (p *parserState) rowLine(b []byte) {
+	p.rowEvGroup, p.rowEvPending = 0, false
 	switch {
 	case hasPrefix(b, "### INSERT INTO"):
 		p.sum.QueryCounts["INSERT"]++
@@ -386,6 +395,11 @@ func (p *parserState) eventHeader(b []byte) {
 		return // not actually an event header
 	}
 	p.sum.TotalEvents++
+	p.evAt = p.lastAt
+	if p.rowEvPending { // a whole statement's row events were printed without rows
+		p.sum.UndecodedRowEvents += p.rowEvGroup
+		p.rowEvGroup, p.rowEvPending = 0, false
+	}
 
 	rest := b[7:]
 	i := 0
@@ -448,6 +462,10 @@ func (p *parserState) dispatchDesc(desc []byte) {
 		// curTable is only a fallback for row-image lines that carry no parseable
 		// table name; the table set and per-table stats come from the "### " line.
 		num := parseTableID(desc)
+		p.rowEvGroup++
+		if bytes.Contains(desc, []byte("STMT_END_F")) {
+			p.rowEvPending = true
+		}
 		if p.cur != nil {
 			p.cur.txn.Format = "ROW"
 			p.cur.curTable = p.tableMap[num]
@@ -477,7 +495,13 @@ func (p *parserState) dispatchDesc(desc []byte) {
 				p.sum.Flavor = "MariaDB"
 			}
 		}
-	case hasPrefix(desc, "GTID "):
+	case hasPrefix(desc, "GTID"), hasPrefix(desc, "Anonymous_GTID"):
+		// A transaction's size is measured from its GTID event, which precedes
+		// BEGIN (or the statement) and is part of the transaction in the binlog.
+		p.gtidAt = p.evAt
+		if !hasPrefix(desc, "GTID ") {
+			return
+		}
 		// MariaDB GTID event: "GTID 0-100-45 ...". MySQL's GTID event uses a tab
 		// ("GTID\t...") and is handled via the SET @@SESSION.GTID_NEXT line.
 		if m := reMariaGTID.FindSubmatch(desc); m != nil {
@@ -537,6 +561,10 @@ func (p *parserState) payload(b []byte) {
 			p.commitTxn()
 			return
 		}
+	case 'X':
+		if p.xaStatement(b) {
+			return
+		}
 	case 'u', 'U':
 		if hasPrefix(b, "use ") || hasPrefix(b, "USE ") {
 			p.currentDB = extractUseDB(b)
@@ -563,15 +591,38 @@ func (p *parserState) payload(b []byte) {
 	// for a non-COMMIT 'C' (CREATE) or non-ROLLBACK 'R' (RENAME/REVOKE) too, via
 	// fallthrough. DDL and DCL are each recorded as their own transaction and
 	// have their original SQL captured.
-	if p.cur == nil {
+	if p.cur != nil {
+		// DDL inside a transaction: CREATE TABLE ... SELECT in ROW format is
+		// logged as BEGIN, "CREATE TABLE ... START TRANSACTION", the copied rows
+		// and COMMIT, all under one GTID.
+		if _, ok := leadingDCL(b); ok {
+			return
+		}
 		if kw, ok := leadingDDL(b); ok {
+			p.sum.QueryCounts[kw]++
+			t := p.cur.txn
+			if table := p.recordDDLTable(b, kw); table != "" {
+				p.cur.tables[table] = true
+			}
+			t.DDL++
+			t.DDLKind = kw
+			if t.Format == "STATEMENT" && t.Stmts == 0 {
+				t.Format = "DDL" // becomes ROW once the copied rows arrive
+			}
+			p.startStmtCapture(t, b)
+			p.capLogged = true
+		}
+		return
+	}
+	{
+		if kw, ok := leadingDCL(b); ok {
+			p.sum.QueryCounts[kw]++
+			t := p.addStmtTxn(kw, "DCL", "")
+			p.startStmtCapture(t, b)
+		} else if kw, ok := leadingDDL(b); ok {
 			p.sum.QueryCounts[kw]++
 			table := p.recordDDLTable(b, kw)
 			t := p.addStmtTxn(kw, "DDL", table)
-			p.startStmtCapture(t, b)
-		} else if kw, ok := leadingDCL(b); ok {
-			p.sum.QueryCounts[kw]++
-			t := p.addStmtTxn(kw, "DCL", "")
 			p.startStmtCapture(t, b)
 		} else if kw, ok := leadingKeyword(b, adminKeywords); ok {
 			p.sum.QueryCounts[kw]++
@@ -683,7 +734,7 @@ func (p *parserState) addStmtTxn(kind, class, table string) *model.Transaction {
 		Format:   class,
 		GTID:     p.pendingGTID,
 		DDLKind:  kind,
-		StartPos: p.lastAt,
+		StartPos: p.txnStartPos(),
 	}
 	p.sizeTxn = t
 	if class == "DDL" {
@@ -721,8 +772,13 @@ func (p *parserState) finishStmtCapture() {
 		p.capDML = ""
 	}
 	if len(p.capBuf) > 0 {
-		p.capTxn.Queries = append(p.capTxn.Queries, cappedText(p.capBuf, p.capTotal))
+		if p.capLogged {
+			p.capTxn.DDLLogged = cappedText(p.capBuf, p.capTotal)
+		} else {
+			p.capTxn.Queries = append(p.capTxn.Queries, cappedText(p.capBuf, p.capTotal))
+		}
 	}
+	p.capLogged = false
 	p.capBuf = p.capBuf[:0]
 	p.capTotal = 0
 	p.capTxn = nil
@@ -744,10 +800,10 @@ func (p *parserState) beginTxn() {
 			ServerID: p.curServerID,
 			Format:   "STATEMENT",
 			GTID:     p.pendingGTID,
+			StartPos: p.txnStartPos(),
 		},
-		tables:     map[string]bool{},
-		mapped:     map[string]bool{},
-		awaitStart: true,
+		tables: map[string]bool{},
+		mapped: map[string]bool{},
 	}
 	if p.curTimeOK {
 		ts.txn.StartTime = p.curTime
@@ -756,6 +812,105 @@ func (p *parserState) beginTxn() {
 	p.txnIndex++
 	p.pendingGTID = ""
 	p.cur = ts
+}
+
+// txnStartPos is where the transaction now starting begins in the binlog: its
+// GTID event when one precedes it, else the event that opens it (BEGIN or the
+// statement itself). It consumes the pending GTID position.
+func (p *parserState) txnStartPos() int64 {
+	pos := p.evAt
+	if p.gtidAt > 0 {
+		pos = p.gtidAt
+		p.gtidAt = 0
+	}
+	return pos
+}
+
+// xaStatement handles the XA statements of an XA transaction. The first phase
+// (XA START .. XA END, XA PREPARE) is one GTID group holding the row changes;
+// XA COMMIT / XA ROLLBACK of the prepared transaction follow later as their own
+// group. "XA COMMIT ... ONE PHASE" ends the first group instead. It reports
+// whether b was an XA statement.
+func (p *parserState) xaStatement(b []byte) bool {
+	kw, ok := leadingKeyword(b, xaKeywords)
+	if !ok {
+		return false
+	}
+	xid := formatXID(b[len(kw):])
+	switch kw {
+	case "XA START", "XA BEGIN":
+		p.beginTxn()
+		p.cur.xa = true
+		p.cur.txn.XA = xid
+		p.cur.txn.Format = "XA"
+	case "XA END":
+	case "XA PREPARE":
+		if p.cur != nil && p.cur.xa {
+			p.cur.txn.DDLKind = kw
+			p.commitTxn()
+		}
+	case "XA COMMIT", "XA ROLLBACK":
+		p.sum.QueryCounts[kw]++
+		if p.cur != nil && p.cur.xa { // one-phase commit, or rollback before prepare
+			p.cur.txn.DDLKind = kw
+			p.commitTxn()
+			return true
+		}
+		t := p.addStmtTxn(kw, "XA", "")
+		t.XA = xid
+		p.startStmtCapture(t, b)
+	}
+	return true
+}
+
+var xaKeywords = []string{"XA START", "XA BEGIN", "XA END", "XA PREPARE", "XA COMMIT", "XA ROLLBACK"}
+
+// formatXID renders the xid of an XA statement as printed by mysqlbinlog
+// (X'gtrid',X'bqual',formatID) readably: printable parts are shown as quoted
+// text, others stay hex; the format ID is omitted when it is the default 1.
+func formatXID(b []byte) string {
+	s := string(b)
+	// MariaDB prints the "/*!*/;" terminator on the XA START line itself.
+	for _, cut := range []string{"/*", " ONE PHASE", ";"} {
+		if i := strings.Index(s, cut); i >= 0 {
+			s = s[:i]
+		}
+	}
+	s = strings.TrimSpace(s)
+	parts := strings.Split(s, ",")
+	if len(parts) == 0 || s == "" {
+		return ""
+	}
+	out := make([]string, 0, 3)
+	for i, part := range parts {
+		part = strings.TrimSpace(part)
+		if i == 2 {
+			if part != "1" {
+				out = append(out, part)
+			}
+			break
+		}
+		if len(part) >= 3 && (part[0] == 'X' || part[0] == 'x') && part[1] == '\'' && part[len(part)-1] == '\'' {
+			hexs := part[2 : len(part)-1]
+			if i == 1 && hexs == "" {
+				continue
+			}
+			if raw, err := hex.DecodeString(hexs); err == nil && printable(raw) {
+				part = "'" + string(raw) + "'"
+			}
+		}
+		out = append(out, part)
+	}
+	return strings.Join(out, ",")
+}
+
+func printable(b []byte) bool {
+	for _, c := range b {
+		if c < 0x20 || c > 0x7e {
+			return false
+		}
+	}
+	return len(b) > 0
 }
 
 func (p *parserState) closeTxn(pos int64) {
@@ -834,6 +989,7 @@ func (p *parserState) finish() {
 	// Flush anything still being collected at EOF before closing out.
 	p.endRowsQuery()
 	p.finishStmtCapture()
+	p.sum.UndecodedRowEvents += p.rowEvGroup
 	// A standalone statement that is the last event has no following "# at";
 	// its header's end_log_pos bounds it instead.
 	if t := p.sizeTxn; t != nil && p.lastEndPos > t.StartPos && t.StartPos > 0 {
@@ -1010,9 +1166,14 @@ func leadingDDL(b []byte) (string, bool) {
 	return leadingKeyword(b, ddlKeywords)
 }
 
-// dclKeywords are the data-control statements surfaced as their own entries.
-// (CREATE/ALTER/DROP USER begin with DDL keywords and are handled there.)
-var dclKeywords = []string{"GRANT", "REVOKE", "SET PASSWORD"}
+// dclKeywords are the data-control statements surfaced as their own entries:
+// privileges and account management. They are checked before ddlKeywords, as
+// "CREATE USER" etc. also begin with a DDL keyword. (MySQL 8+ logs
+// SET PASSWORD as ALTER USER.)
+var dclKeywords = []string{"GRANT", "REVOKE", "SET PASSWORD",
+	"CREATE USER", "ALTER USER", "DROP USER", "RENAME USER",
+	"CREATE OR REPLACE USER", "CREATE ROLE", "CREATE OR REPLACE ROLE", "DROP ROLE",
+	"SET DEFAULT ROLE"}
 
 // adminKeywords are maintenance statements that are binlogged (and get their
 // own GTID) but change no rows; they are listed so every GTID is accounted for.
