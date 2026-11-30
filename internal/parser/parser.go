@@ -44,16 +44,31 @@ var (
 	// TRUNCATE allows omitting the TABLE keyword ("TRUNCATE tbl"); used as a
 	// fallback when reDDLTable finds no TABLE/VIEW/INDEX anchor.
 	reTruncBare = mustMatch("(?i)^TRUNCATE\\s+`?(?:([\\w$]+)`?\\.`?)?([\\w$]+)")
+	// CREATE/DROP INDEX name the table after ON ("CREATE INDEX k_1 ON t(k)");
+	// tried before reDDLTable, which would otherwise pick the index name.
+	reIndexOn = mustMatch("(?i)^(?:CREATE|DROP)\\s+(?:OR\\s+REPLACE\\s+)?(?:(?:ONLINE|OFFLINE|UNIQUE|FULLTEXT|SPATIAL)\\s+)*INDEX\\s+(?:IF\\s+(?:NOT\\s+)?EXISTS\\s+)?\\S+\\s+(?:USING\\s+\\w+\\s+)?ON\\s+`?(?:([\\w$]+)`?\\.`?)?([\\w$]+)")
+	// Target table of a STATEMENT-format DML statement. For multi-table
+	// UPDATE/DELETE the first named table is taken.
+	reDMLTable = mustMatch("(?i)^(?:INSERT|REPLACE|UPDATE|DELETE)\\s+(?:(?:LOW_PRIORITY|DELAYED|HIGH_PRIORITY|QUICK|IGNORE)\\s+)*(?:(?:INTO|FROM)\\s+)?`?(?:([\\w$]+)`?\\.`?)?([\\w$]+)")
 )
+
+// maxQueryText caps the SQL text retained per statement. STATEMENT-format bulk
+// inserts can be hundreds of KiB each; keeping them whole would bloat memory
+// and the embedded web snapshot for no analytical gain.
+const maxQueryText = 4096
+
+// regexWindow bounds how much of a (possibly huge) statement line the anchored
+// table-name regexes look at.
+const regexWindow = 1024
 
 // Fixed needles searched within event lines; declared once to avoid per-call
 // []byte allocation.
 var (
-	nServerID   = []byte("server id ")
-	nEndLogPos  = []byte("end_log_pos ")
-	nCRC32      = []byte("CRC32 ")
-	nTableID    = []byte("table id ")
-	nMappedTo   = []byte("mapped to number ")
+	nServerID  = []byte("server id ")
+	nEndLogPos = []byte("end_log_pos ")
+	nCRC32     = []byte("CRC32 ")
+	nTableID   = []byte("table id ")
+	nMappedTo  = []byte("mapped to number ")
 )
 
 // Parse reads decoded binlog text from r and returns the assembled summary.
@@ -105,6 +120,7 @@ type parserState struct {
 	curTime     time.Time
 	curTimeOK   bool
 	lastAt      int64
+	lastEndPos  int64 // last non-zero end_log_pos seen in an event header
 	txnIndex    int
 
 	gtidSeen []string
@@ -112,11 +128,20 @@ type parserState struct {
 
 	tblKeyBuf []byte // reused scratch for building "db.tbl" keys
 
-	inRowsQuery  bool   // collecting a Rows_query event's "# <sql>" lines
+	inRowsQuery  bool   // collecting a Rows_query/Annotate_rows event's SQL lines
+	annotate     bool   // the query being collected is MariaDB's Annotate_rows ("#Q> <sql>")
 	rowsQueryBuf []byte // accumulates the current Rows_query text
 
-	capTxn *model.Transaction // statement txn (DDL/DCL) capturing its SQL, or nil
-	capBuf []byte             // accumulates a multi-line DDL/DCL statement
+	capTxn   *model.Transaction // txn the statement being captured belongs to, or nil
+	capBuf   []byte             // accumulates a multi-line statement (capped)
+	capTotal int                // full length of the captured statement
+	capDML   string             // DML kind ("INSERT", ...) when capturing DML, else ""
+	capTable string             // target table of the DML statement
+	capVals  valuesCounter      // counts VALUES tuples of an INSERT/REPLACE
+
+	// sizeTxn is a standalone statement transaction (DDL/DCL/autocommitted DML)
+	// whose size is bounded by the next "# at" marker.
+	sizeTxn *model.Transaction
 }
 
 // line dispatches a single input line by its first byte. The ordering favours
@@ -127,12 +152,18 @@ func (p *parserState) line(b []byte) {
 		return
 	}
 	// While collecting a Rows_query, its original SQL follows on one or more
-	// "# <sql>" lines. Consume those here; any other line shape ends the query
-	// and falls through to normal handling. ("# at " is an event boundary, not
-	// query text, so it is explicitly excluded.)
+	// "# <sql>" lines (MySQL) or "#Q> <sql>" lines (MariaDB Annotate_rows).
+	// Consume those here; any other line shape ends the query and falls through
+	// to normal handling. ("# at " is an event boundary, not query text, so it
+	// is explicitly excluded.)
 	if p.inRowsQuery {
-		if len(b) >= 2 && b[0] == '#' && b[1] == ' ' && !hasPrefix(b, "# at ") {
-			p.appendRowsQuery(b)
+		if p.annotate {
+			if hasPrefix(b, "#Q>") {
+				p.appendRowsQuery(b[3:])
+				return
+			}
+		} else if len(b) >= 2 && b[0] == '#' && b[1] == ' ' && !hasPrefix(b, "# at ") {
+			p.appendRowsQuery(stripHashSpace(b))
 			return
 		}
 		p.endRowsQuery()
@@ -152,6 +183,14 @@ func (p *parserState) line(b []byte) {
 		if hasPrefix(b, "# at ") {
 			pos := int64(atoiLeading(b[5:]))
 			p.lastAt = pos
+			if t := p.sizeTxn; t != nil {
+				p.sizeTxn = nil
+				t.EndPos = pos
+				if t.StartPos > 0 && pos > t.StartPos {
+					t.SizeBytes = pos - t.StartPos
+					t.SizeKnown = true
+				}
+			}
 			if p.cur != nil && p.cur.committed && p.cur.txn.EndPos == 0 {
 				p.closeTxn(pos)
 			} else if p.cur != nil && p.cur.awaitStart {
@@ -272,14 +311,36 @@ func imageTable(b []byte) (db, tbl []byte, ok bool) {
 	return nil, first, true // unqualified: table only
 }
 
-// appendRowsQuery adds a "# <sql>" continuation line to the in-progress
-// Rows_query, stripping the leading "# " and joining multiple lines with "\n".
-func (p *parserState) appendRowsQuery(b []byte) {
-	q := stripHashSpace(b)
-	if len(p.rowsQueryBuf) > 0 {
-		p.rowsQueryBuf = append(p.rowsQueryBuf, '\n')
+// appendRowsQuery adds a continuation line (already stripped of its "# " or
+// "#Q>" marker) to the in-progress Rows_query, joining multiple lines with "\n".
+func (p *parserState) appendRowsQuery(q []byte) {
+	if len(q) > 0 && q[0] == ' ' && p.annotate {
+		q = q[1:]
 	}
-	p.rowsQueryBuf = append(p.rowsQueryBuf, q...)
+	if len(p.rowsQueryBuf) > 0 {
+		p.rowsQueryBuf = appendCapped(p.rowsQueryBuf, []byte{'\n'})
+	}
+	p.rowsQueryBuf = appendCapped(p.rowsQueryBuf, q)
+}
+
+// appendCapped appends b to buf without growing buf beyond maxQueryText.
+func appendCapped(buf, b []byte) []byte {
+	if room := maxQueryText - len(buf); room > 0 {
+		if len(b) > room {
+			b = b[:room]
+		}
+		buf = append(buf, b...)
+	}
+	return buf
+}
+
+// cappedText turns a captured statement into its retained form, noting the
+// full size when it was cut at maxQueryText.
+func cappedText(buf []byte, total int) string {
+	if total <= len(buf) {
+		return string(buf)
+	}
+	return string(buf) + "\n… [truncated: " + itoa(total) + " bytes total]"
 }
 
 // endRowsQuery finalises a collected Rows_query, attaching it to the current
@@ -293,7 +354,7 @@ func (p *parserState) endRowsQuery() {
 	if len(p.rowsQueryBuf) == 0 {
 		return
 	}
-	q := string(p.rowsQueryBuf)
+	q := cappedText(p.rowsQueryBuf, len(p.rowsQueryBuf))
 	p.rowsQueryBuf = p.rowsQueryBuf[:0]
 	if p.cur != nil {
 		p.cur.txn.Queries = append(p.cur.txn.Queries, q)
@@ -338,6 +399,11 @@ func (p *parserState) eventHeader(b []byte) {
 	hms := rest[tStart:i]
 	rem := rest[i:]
 
+	if k := bytes.Index(rem, nEndLogPos); k >= 0 {
+		if v := int64(atoiLeading(rem[k+len(nEndLogPos):])); v > 0 {
+			p.lastEndPos = v
+		}
+	}
 	sid := 0
 	if k := bytes.Index(rem, nServerID); k >= 0 {
 		sid = atoiLeading(rem[k+len(nServerID):])
@@ -390,6 +456,13 @@ func (p *parserState) dispatchDesc(desc []byte) {
 		// binlog_rows_query_log_events: the original SQL follows on the next
 		// "# <sql>" line(s); line() collects it into the current transaction.
 		p.inRowsQuery = true
+		p.annotate = false
+		p.rowsQueryBuf = p.rowsQueryBuf[:0]
+	case hasPrefix(desc, "Annotate_rows:"):
+		// MariaDB's equivalent (binlog_annotate_row_events, on by default): the
+		// original SQL follows on "#Q> <sql>" line(s).
+		p.inRowsQuery = true
+		p.annotate = true
 		p.rowsQueryBuf = p.rowsQueryBuf[:0]
 	case hasPrefix(desc, "Xid ="):
 		x := int64(atoiLeading(bytes.TrimSpace(desc[len("Xid ="):])))
@@ -426,13 +499,18 @@ func (p *parserState) payload(b []byte) {
 			p.finishStmtCapture()
 			return
 		}
-		p.capBuf = append(p.capBuf, '\n')
-		p.capBuf = append(p.capBuf, b...)
+		p.appendStmtLine(b)
 		return
 	}
 
 	switch b[0] {
 	case 'S':
+		// MariaDB's GTID event opens a transaction with "START TRANSACTION"
+		// (recent mariadb-binlog) rather than the Query-event "BEGIN".
+		if hasPrefix(b, "START TRANSACTION") {
+			p.beginTxn()
+			return
+		}
 		if hasPrefix(b, "SET @@SESSION.GTID_NEXT") {
 			if v, ok := singleQuoted(b); ok && !equalFold(v, "AUTOMATIC") {
 				g := string(v)
@@ -440,7 +518,10 @@ func (p *parserState) payload(b []byte) {
 				p.gtidSeen = append(p.gtidSeen, g)
 			}
 		}
-		return
+		// Session SET lines are preamble; only "SET PASSWORD" is a statement.
+		if !(len(b) > 12 && equalFoldPrefix(b, "SET PASSWORD")) {
+			return
+		}
 	case 'B':
 		if hasPrefix(b, "BEGIN") {
 			p.beginTxn()
@@ -463,6 +544,21 @@ func (p *parserState) payload(b []byte) {
 		}
 	}
 
+	// STATEMENT-format DML (INSERT/REPLACE/UPDATE/DELETE), normally inside a
+	// BEGIN/START TRANSACTION .. COMMIT group; an autocommitted one outside a
+	// group becomes its own transaction.
+	if kw, ok := leadingKeyword(b, dmlKeywords); ok {
+		p.sum.QueryCounts[kw]++
+		var t *model.Transaction
+		if p.cur != nil {
+			t = p.cur.txn
+		} else {
+			t = p.addStmtTxn("", "STATEMENT", "")
+		}
+		p.startDMLCapture(t, kw, b)
+		return
+	}
+
 	// Standalone statement (outside a BEGIN/COMMIT) — STATEMENT format. Reached
 	// for a non-COMMIT 'C' (CREATE) or non-ROLLBACK 'R' (RENAME/REVOKE) too, via
 	// fallthrough. DDL and DCL are each recorded as their own transaction and
@@ -477,14 +573,109 @@ func (p *parserState) payload(b []byte) {
 			p.sum.QueryCounts[kw]++
 			t := p.addStmtTxn(kw, "DCL", "")
 			p.startStmtCapture(t, b)
+		} else if kw, ok := leadingKeyword(b, adminKeywords); ok {
+			p.sum.QueryCounts[kw]++
+			t := p.addStmtTxn(kw, "ADMIN", "")
+			p.startStmtCapture(t, b)
 		}
 	}
+}
+
+// dmlKeywords introduce STATEMENT-format row changes.
+var dmlKeywords = []string{"INSERT", "REPLACE", "UPDATE", "DELETE"}
+
+// startDMLCapture begins capturing a STATEMENT-format DML statement: its SQL,
+// its target table, and (for INSERT/REPLACE) the number of VALUES tuples.
+func (p *parserState) startDMLCapture(t *model.Transaction, kind string, firstLine []byte) {
+	p.capDML = kind
+	p.capTable = ""
+	if m := reDMLTable.FindSubmatch(window(firstLine)); m != nil {
+		p.capTable = p.qualify(m[1], m[2])
+	}
+	p.capVals = valuesCounter{}
+	p.startStmtCapture(t, firstLine)
+	if kind == "INSERT" || kind == "REPLACE" {
+		p.capVals.feed(firstLine[len(kind):])
+	}
+}
+
+// appendStmtLine adds a continuation line to the statement being captured.
+func (p *parserState) appendStmtLine(b []byte) {
+	p.capBuf = appendCapped(p.capBuf, []byte{'\n'})
+	p.capBuf = appendCapped(p.capBuf, b)
+	p.capTotal += 1 + len(b)
+	if p.capDML == "INSERT" || p.capDML == "REPLACE" {
+		p.capVals.feed([]byte{'\n'})
+		p.capVals.feed(b)
+	}
+}
+
+// finishDML attributes a completed STATEMENT-format DML statement to its
+// transaction and table. Row counts are only added when the statement text
+// determines them (INSERT/REPLACE ... VALUES); otherwise the statement is
+// counted as one whose affected rows are unknown.
+func (p *parserState) finishDML() {
+	t := p.capTxn
+	t.Stmts++
+	var st *model.TableStat
+	if p.capTable != "" {
+		st = p.stat(p.capTable)
+		st.Stmts++
+		if !containsStr(t.Tables, p.capTable) {
+			if p.cur != nil && p.cur.txn == t {
+				p.cur.tables[p.capTable] = true
+			} else {
+				t.Tables = append(t.Tables, p.capTable)
+			}
+		}
+	}
+	n, ok := 0, false
+	if p.capDML == "INSERT" || p.capDML == "REPLACE" {
+		n, ok = p.capVals.result()
+	}
+	if !ok {
+		t.StmtsNoRows++
+		return
+	}
+	t.Inserted += n
+	if st != nil {
+		st.Inserted += n
+	}
+}
+
+// qualify builds "db.tbl" from regex submatches, defaulting the database to
+// the current one.
+func (p *parserState) qualify(db, tbl []byte) string {
+	d := string(db)
+	if d == "" {
+		d = p.currentDB
+	}
+	if d != "" {
+		return d + "." + string(tbl)
+	}
+	return string(tbl)
+}
+
+func window(b []byte) []byte {
+	if len(b) > regexWindow {
+		return b[:regexWindow]
+	}
+	return b
+}
+
+func containsStr(ss []string, s string) bool {
+	for _, x := range ss {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
 
 // addStmtTxn records a standalone statement (DDL or DCL) as its own transaction
 // entry so it is visible (and sortable) alongside DML in the per-transaction
 // views. In the binlog each such statement is auto-committed under its own GTID.
-// class is "DDL" or "DCL" (stored in Format); only DDL sets the DDL flag.
+// class is "DDL", "DCL", "ADMIN" or "STATEMENT" (stored in Format); only DDL sets the DDL flag.
 func (p *parserState) addStmtTxn(kind, class, table string) *model.Transaction {
 	t := &model.Transaction{
 		Index:    p.txnIndex,
@@ -492,7 +683,9 @@ func (p *parserState) addStmtTxn(kind, class, table string) *model.Transaction {
 		Format:   class,
 		GTID:     p.pendingGTID,
 		DDLKind:  kind,
+		StartPos: p.lastAt,
 	}
+	p.sizeTxn = t
 	if class == "DDL" {
 		t.DDL = 1
 	}
@@ -513,7 +706,8 @@ func (p *parserState) addStmtTxn(kind, class, table string) *model.Transaction {
 // line. Continuation lines are appended in payload until the "/*!*/;" terminator.
 func (p *parserState) startStmtCapture(t *model.Transaction, firstLine []byte) {
 	p.capTxn = t
-	p.capBuf = append(p.capBuf[:0], firstLine...)
+	p.capBuf = appendCapped(p.capBuf[:0], firstLine)
+	p.capTotal = len(firstLine)
 }
 
 // finishStmtCapture attaches the accumulated SQL to the statement transaction.
@@ -522,10 +716,15 @@ func (p *parserState) finishStmtCapture() {
 	if p.capTxn == nil {
 		return
 	}
+	if p.capDML != "" {
+		p.finishDML()
+		p.capDML = ""
+	}
 	if len(p.capBuf) > 0 {
-		p.capTxn.Queries = append(p.capTxn.Queries, string(p.capBuf))
+		p.capTxn.Queries = append(p.capTxn.Queries, cappedText(p.capBuf, p.capTotal))
 	}
 	p.capBuf = p.capBuf[:0]
+	p.capTotal = 0
 	p.capTxn = nil
 }
 
@@ -562,7 +761,7 @@ func (p *parserState) beginTxn() {
 func (p *parserState) closeTxn(pos int64) {
 	t := p.cur.txn
 	t.EndPos = pos
-	if t.Format == "ROW" && t.StartPos > 0 && pos > t.StartPos {
+	if t.StartPos > 0 && pos > t.StartPos {
 		t.SizeBytes = pos - t.StartPos
 		t.SizeKnown = true
 	}
@@ -612,21 +811,21 @@ func (p *parserState) stat(table string) *model.TableStat {
 }
 
 func (p *parserState) recordDDLTable(b []byte, kind string) string {
-	m := reDDLTable.FindSubmatch(b)
+	w := window(b)
+	var m [][]byte
+	if kind == "CREATE" || kind == "DROP" {
+		m = reIndexOn.FindSubmatch(w)
+	}
+	if m == nil {
+		m = reDDLTable.FindSubmatch(w)
+	}
 	if m == nil && kind == "TRUNCATE" {
-		m = reTruncBare.FindSubmatch(b)
+		m = reTruncBare.FindSubmatch(w)
 	}
 	if m == nil {
 		return ""
 	}
-	db := string(m[1])
-	if db == "" {
-		db = p.currentDB
-	}
-	name := string(m[2])
-	if db != "" {
-		name = db + "." + name
-	}
+	name := p.qualify(m[1], m[2])
 	p.stat(name).DDL++
 	return name
 }
@@ -635,6 +834,19 @@ func (p *parserState) finish() {
 	// Flush anything still being collected at EOF before closing out.
 	p.endRowsQuery()
 	p.finishStmtCapture()
+	// A standalone statement that is the last event has no following "# at";
+	// its header's end_log_pos bounds it instead.
+	if t := p.sizeTxn; t != nil && p.lastEndPos > t.StartPos && t.StartPos > 0 {
+		t.EndPos = p.lastEndPos
+		t.SizeBytes = t.EndPos - t.StartPos
+		t.SizeKnown = true
+		p.sizeTxn = nil
+	}
+	// A committed transaction that ends the log has no following "# at"; the
+	// end_log_pos of its last event (Xid / COMMIT) bounds it.
+	if p.cur != nil && p.cur.committed && p.cur.txn.StartPos > 0 && p.lastEndPos > p.cur.txn.StartPos {
+		p.closeTxn(p.lastEndPos)
+	}
 	// An unterminated transaction at EOF is still worth reporting.
 	if p.cur != nil {
 		if p.cur.txn.EndPos == 0 {
@@ -671,6 +883,9 @@ func (p *parserState) finish() {
 		a, b := p.sum.Tables[i], p.sum.Tables[j]
 		if a.RowsChanged() != b.RowsChanged() {
 			return a.RowsChanged() > b.RowsChanged()
+		}
+		if a.Stmts != b.Stmts {
+			return a.Stmts > b.Stmts
 		}
 		return a.Table < b.Table
 	})
@@ -797,7 +1012,11 @@ func leadingDDL(b []byte) (string, bool) {
 
 // dclKeywords are the data-control statements surfaced as their own entries.
 // (CREATE/ALTER/DROP USER begin with DDL keywords and are handled there.)
-var dclKeywords = []string{"GRANT", "REVOKE"}
+var dclKeywords = []string{"GRANT", "REVOKE", "SET PASSWORD"}
+
+// adminKeywords are maintenance statements that are binlogged (and get their
+// own GTID) but change no rows; they are listed so every GTID is accounted for.
+var adminKeywords = []string{"FLUSH", "ANALYZE", "OPTIMIZE", "REPAIR"}
 
 // leadingDCL reports whether b begins with a DCL keyword (case-insensitive),
 // returning the canonical upper-case keyword.

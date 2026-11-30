@@ -10,7 +10,9 @@ package web
 
 import (
 	"bytes"
+	"compress/gzip"
 	"embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -27,9 +29,15 @@ var assets embed.FS
 const snapshotMarker = "const SNAPSHOT = null; /*BINLOGSUM_SNAPSHOT*/"
 
 // BuildSnapshot returns a single self-contained HTML document with the summary
-// embedded, so it renders the same interactive UI offline with no server. The
-// JSON is marshalled with HTML escaping on, so any "</script>" inside string
-// values is neutralised.
+// embedded, so it renders the same interactive UI offline with no server.
+//
+// The summary JSON is embedded gzip-compressed and base64-encoded
+// ({"gz":"..."}), which the page inflates with the browser's built-in
+// DecompressionStream; transaction lists are highly repetitive, so large
+// reports shrink several-fold. When that encoding is not smaller (tiny
+// reports) the plain JSON object is embedded instead. Plain JSON is marshalled
+// with HTML escaping on, so any "</script>" inside string values is
+// neutralised; base64 text cannot contain markup at all.
 func BuildSnapshot(s *model.Summary) ([]byte, error) {
 	tmpl, err := assets.ReadFile("index.html")
 	if err != nil {
@@ -39,13 +47,38 @@ func BuildSnapshot(s *model.Summary) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	repl := "const SNAPSHOT = " + string(data) + "; /*BINLOGSUM_SNAPSHOT*/"
+	payload, err := snapshotPayload(data)
+	if err != nil {
+		return nil, err
+	}
+	repl := "const SNAPSHOT = " + payload + "; /*BINLOGSUM_SNAPSHOT*/"
 	out := bytes.Replace(tmpl, []byte(snapshotMarker), []byte(repl), 1)
 	if bytes.Equal(out, tmpl) {
 		return nil, fmt.Errorf("snapshot marker not found in embedded UI template " +
 			"(internal/web/index.html is out of date — rebuild with the updated template)")
 	}
 	return out, nil
+}
+
+// snapshotPayload returns the JavaScript expression embedded as SNAPSHOT: a
+// {"gz": base64(gzip(json))} wrapper, or the JSON itself when that is shorter.
+func snapshotPayload(data []byte) (string, error) {
+	var zb bytes.Buffer
+	zw, err := gzip.NewWriterLevel(&zb, gzip.BestCompression)
+	if err != nil {
+		return "", err
+	}
+	if _, err := zw.Write(data); err != nil {
+		return "", err
+	}
+	if err := zw.Close(); err != nil {
+		return "", err
+	}
+	enc := `{"gz":"` + base64.StdEncoding.EncodeToString(zb.Bytes()) + `"}`
+	if len(enc) >= len(data) {
+		return string(data), nil
+	}
+	return enc, nil
 }
 
 // SnapshotFilename derives a download filename from the decoded-log source: the

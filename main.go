@@ -19,6 +19,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -29,7 +31,7 @@ import (
 	"binlogsum/internal/web"
 )
 
-const version = "0.2.0"
+const version = "0.2.1"
 
 type options struct {
 	file    string
@@ -41,6 +43,7 @@ type options struct {
 	version bool
 	help    bool
 	out     string
+	full    bool
 }
 
 func parseFlags(args []string) (options, error) {
@@ -61,6 +64,8 @@ func parseFlags(args []string) (options, error) {
 			o.help = true
 		case a == "--no-color":
 			o.noColor = true
+		case a == "--full":
+			o.full = true
 		case a == "--file" || a == "-f":
 			v, err := next()
 			if err != nil {
@@ -130,6 +135,21 @@ func main() {
 		fmt.Fprintf(os.Stderr, "binlogsum: --mode must be 'text', 'web' or 'snapshot', got %q\n", o.mode)
 		os.Exit(2)
 	}
+	if o.full && o.mode != "text" {
+		fmt.Fprintln(os.Stderr, "binlogsum: --full applies to text mode only (web and snapshot already include every detail)")
+		os.Exit(2)
+	}
+	// Without --file we read stdin; if that is an interactive terminal nothing
+	// is being piped in, so explain instead of silently waiting for input.
+	if o.file == "" && isTerminal(os.Stdin) {
+		fmt.Fprintln(os.Stderr, "binlogsum: no input — pipe decoded binlog text in, or pass --file")
+		fmt.Fprintln(os.Stderr, "")
+		fmt.Fprintln(os.Stderr, "  mysqlbinlog --base64-output=DECODE-ROWS -v mysql-bin.000123 | binlogsum")
+		fmt.Fprintln(os.Stderr, "  binlogsum --file decoded.log")
+		fmt.Fprintln(os.Stderr, "")
+		fmt.Fprintln(os.Stderr, "Run 'binlogsum --help' for all options.")
+		os.Exit(2)
+	}
 
 	in, name, size, closeFn, err := openInput(o.file)
 	if err != nil {
@@ -139,11 +159,25 @@ func main() {
 	defer closeFn()
 
 	cr := &countingReader{r: in}
+	br := bufio.NewReaderSize(cr, 64*1024)
+	if err := checkNotBinary(br, name); err != nil {
+		fmt.Fprintln(os.Stderr, "binlogsum:", err)
+		os.Exit(1)
+	}
 	prog := startProgress(cr, size)
-	sum, err := parser.Parse(cr, name, version)
+	sum, err := parser.Parse(br, name, version)
 	prog.Stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "binlogsum: parse error:", err)
+		os.Exit(1)
+	}
+	if sum.TotalEvents == 0 {
+		if cr.count() == 0 {
+			fmt.Fprintf(os.Stderr, "binlogsum: %s is empty — nothing to summarize\n", name)
+		} else {
+			fmt.Fprintf(os.Stderr, "binlogsum: no binlog events found in %s — expected the output of\n"+
+				"  mysqlbinlog --base64-output=DECODE-ROWS -v <binlog>\n", name)
+		}
 		os.Exit(1)
 	}
 
@@ -160,8 +194,28 @@ func main() {
 		}
 	default:
 		buckets := report.BuildBuckets(sum, o.buckets)
-		report.Text(os.Stdout, sum, buckets, o.top, !o.noColor)
+		report.Text(os.Stdout, sum, buckets, report.TextOptions{
+			TopTables: o.top, Color: !o.noColor, Full: o.full,
+		})
 	}
+}
+
+// binlogMagic starts every raw (undecoded) MySQL/MariaDB binary log file.
+var binlogMagic = []byte{0xfe, 'b', 'i', 'n'}
+
+// checkNotBinary rejects a raw binary log fed in directly, pointing at the
+// decoding step, instead of producing an empty report.
+func checkNotBinary(br *bufio.Reader, name string) error {
+	head, _ := br.Peek(len(binlogMagic))
+	if bytes.Equal(head, binlogMagic) {
+		file := name
+		if file == "stdin" {
+			file = "<binlog>"
+		}
+		return fmt.Errorf("%s is a raw binary log; decode it first:\n"+
+			"  mysqlbinlog --base64-output=DECODE-ROWS -v %s | binlogsum", name, file)
+	}
+	return nil
 }
 
 // writeSnapshot renders a self-contained interactive HTML file. With an empty
@@ -229,6 +283,8 @@ OPTIONS
   -o, --out PATH      snapshot mode output file (default: stdout)
       --buckets N     histogram buckets in text mode (default 60)
       --top N         number of tables in the "most-updated" table (default 10)
+      --full          text mode: list every table and every transaction with
+                      its details (tables, rows, size, positions, SQL)
       --no-color      disable ANSI colors in text mode
   -v, --version       print version and exit
   -h, --help          show this help
@@ -242,7 +298,8 @@ MODES
 
 INPUT
   Feed the output of: mysqlbinlog --base64-output=DECODE-ROWS -v
-  Works with ROW (FULL or MINIMAL image) and STATEMENT formats. For STATEMENT
-  transactions, per-transaction byte size is not measured.
+  (or mariadb-binlog). Works with ROW (FULL or MINIMAL image), STATEMENT and
+  mixed formats. Rows of STATEMENT-format UPDATE/DELETE/INSERT...SELECT are not
+  recorded in the binlog and are reported as statements with unknown row count.
 `, version)
 }

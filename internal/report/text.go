@@ -48,15 +48,134 @@ func newPalette(color bool) palette {
 
 const ruleWidth = 78
 
-// Text writes a full human-readable report for s to w.
-func Text(w io.Writer, s *model.Summary, buckets []Bucket, topTables int, color bool) {
-	p := newPalette(color)
+// TextOptions controls the text report.
+type TextOptions struct {
+	TopTables int  // rows in the most-updated tables list (ignored when Full)
+	Color     bool // ANSI colors
+	// Full adds the per-transaction detail the web UI shows (and lists every
+	// table), for a complete report in the terminal or a text file.
+	Full bool
+}
+
+// Text writes a human-readable report for s to w.
+func Text(w io.Writer, s *model.Summary, buckets []Bucket, o TextOptions) {
+	p := newPalette(o.Color)
 	writeHeader(w, p, s)
 	writeOverview(w, p, s)
 	writeQueryCounts(w, p, s)
-	writeTopTables(w, p, s, topTables)
+	top := o.TopTables
+	if o.Full {
+		top = 0 // all tables
+	}
+	writeTopTables(w, p, s, top)
 	writeHistogram(w, p, s, buckets)
+	if o.Full {
+		fmt.Fprintln(w)
+		writeTransactions(w, p, s)
+	}
 	fmt.Fprintln(w)
+}
+
+// writeTransactions lists every transaction in time order with the same
+// detail as the web UI's transaction view: identity, timing, format and
+// statement kind, size and binlog positions, row counts, updated and
+// referenced tables, and the captured SQL.
+func writeTransactions(w io.Writer, p palette, s *model.Summary) {
+	section(w, p, fmt.Sprintf("transactions (%s)", comma(len(s.Transactions))))
+	if len(s.Transactions) == 0 {
+		fmt.Fprintf(w, "  %snone%s\n", p.dim, p.reset)
+		return
+	}
+	txns := make([]*model.Transaction, len(s.Transactions))
+	copy(txns, s.Transactions)
+	sort.SliceStable(txns, func(i, j int) bool {
+		a, b := txns[i], txns[j]
+		if !a.StartTime.Equal(b.StartTime) {
+			return a.StartTime.Before(b.StartTime)
+		}
+		return a.Index < b.Index
+	})
+
+	const indent = "       "
+	kv := func(label, value string) {
+		fmt.Fprintf(w, "%s%s%-11s%s %s\n", indent, p.dim, label, p.reset, value)
+	}
+	numW := len(fmt.Sprint(len(txns)))
+	for n, t := range txns {
+		// Line 1: sequence, time, server, identity.
+		when := "—"
+		if !t.StartTime.IsZero() {
+			when = t.StartTime.Format("2006-01-02 15:04:05")
+			if !t.EndTime.IsZero() && !t.EndTime.Equal(t.StartTime) {
+				when += " → " + t.EndTime.Format("15:04:05")
+			}
+		}
+		id := ""
+		if t.GTID != "" {
+			id += "  " + p.dim + "gtid " + p.reset + t.GTID
+		}
+		if t.Xid != 0 {
+			id += "  " + p.dim + "xid " + p.reset + fmt.Sprint(t.Xid)
+		}
+		fmt.Fprintf(w, "  %s#%-*d%s %s  %sserver %s%d%s\n",
+			p.accent, numW, n+1, p.reset, when, p.dim, p.reset, t.ServerID, id)
+
+		// Line 2: format, statement kind, size, positions.
+		parts := []string{t.Format}
+		if t.DDLKind != "" {
+			parts = append(parts, p.bytes+strings.ToLower(t.DDLKind)+p.reset)
+		}
+		if t.SizeKnown {
+			parts = append(parts, p.bytes+humanBytes(t.SizeBytes)+p.reset)
+		} else {
+			parts = append(parts, p.dim+"size n/a"+p.reset)
+		}
+		if t.StartPos > 0 || t.EndPos > 0 {
+			end := "?"
+			if t.EndPos > 0 {
+				end = fmt.Sprint(t.EndPos)
+			}
+			parts = append(parts, fmt.Sprintf("%spos%s %d → %s", p.dim, p.reset, t.StartPos, end))
+		}
+		kv("format", strings.Join(parts, "  ·  "))
+
+		// Rows, for anything that can change rows.
+		if t.RowsChanged() > 0 || t.Stmts > 0 || t.Format == "ROW" || t.Format == "STATEMENT" {
+			r := fmt.Sprintf("%s%s%s  (%s%s%s ins / %s%s%s upd / %s%s%s del)",
+				p.bold, comma(t.RowsChanged()), p.reset,
+				p.ins, comma(t.Inserted), p.reset,
+				p.upd, comma(t.Updated), p.reset,
+				p.del, comma(t.Deleted), p.reset)
+			kv("rows", r)
+		}
+		if t.Stmts > 0 {
+			st := fmt.Sprintf("%s in STATEMENT format", comma(t.Stmts))
+			if t.StmtsNoRows > 0 {
+				st += fmt.Sprintf("  %s(%s with unknown row count)%s", p.dim, comma(t.StmtsNoRows), p.reset)
+			}
+			kv("statements", st)
+		}
+		if len(t.Tables) > 0 {
+			kv("updated", strings.Join(t.Tables, ", "))
+		}
+		if len(t.TablesReferenced) > 0 {
+			kv("referenced", p.dim+strings.Join(t.TablesReferenced, ", ")+p.reset)
+		}
+		for qi, q := range t.Queries {
+			label := "query"
+			if len(t.Queries) > 1 {
+				label = fmt.Sprintf("query %d/%d", qi+1, len(t.Queries))
+			}
+			lines := strings.Split(q, "\n")
+			kv(label, p.accent+lines[0]+p.reset)
+			for _, l := range lines[1:] {
+				fmt.Fprintf(w, "%s%-11s %s%s%s\n", indent, "", p.accent, l, p.reset)
+			}
+		}
+		if n < len(txns)-1 {
+			fmt.Fprintln(w)
+		}
+	}
 }
 
 func writeHeader(w io.Writer, p palette, s *model.Summary) {
@@ -102,9 +221,13 @@ func writeOverview(w io.Writer, p palette, s *model.Summary) {
 	if s.HasXid {
 		row("xid range", fmt.Sprintf("%d  →  %d", s.XidMin, s.XidMax))
 	}
-	row("rows changed", fmt.Sprintf("%s%s%s", p.bold, comma(s.TotalRows()), p.reset))
+	rc := fmt.Sprintf("%s%s%s", p.bold, comma(s.TotalRows()), p.reset)
+	if n := s.StmtsWithoutRows(); n > 0 {
+		rc += fmt.Sprintf("  %s+ %s statement(s) with unknown row count%s", p.dim, comma(n), p.reset)
+	}
+	row("rows changed", rc)
 	if b := s.TotalBytes(); b > 0 {
-		row("row-image size", fmt.Sprintf("%s%s%s", p.bytes, humanBytes(b), p.reset))
+		row("txn size", fmt.Sprintf("%s%s%s", p.bytes, humanBytes(b), p.reset))
 	}
 	fmt.Fprintln(w)
 }
@@ -132,16 +255,22 @@ func writeQueryCounts(w io.Writer, p palette, s *model.Summary) {
 	}
 	section(w, p, "events by type")
 	// Stable order: DML first in a fixed order, then any DDL alphabetically.
-	order := []string{"INSERT", "UPDATE", "DELETE"}
+	order := []string{"INSERT", "REPLACE", "UPDATE", "DELETE"}
 	seen := map[string]bool{}
 	var rest []string
 	for k := range s.QueryCounts {
-		if k != "INSERT" && k != "UPDATE" && k != "DELETE" {
+		if k != "INSERT" && k != "REPLACE" && k != "UPDATE" && k != "DELETE" {
 			rest = append(rest, k)
 		}
 	}
 	sort.Strings(rest)
 	order = append(order, rest...)
+	lblW := 9
+	for k := range s.QueryCounts {
+		if len(k) > lblW {
+			lblW = len(k)
+		}
+	}
 
 	max := 0
 	for _, v := range s.QueryCounts {
@@ -157,7 +286,7 @@ func writeQueryCounts(w io.Writer, p palette, s *model.Summary) {
 		seen[k] = true
 		color := p.accent
 		switch k {
-		case "INSERT":
+		case "INSERT", "REPLACE":
 			color = p.ins
 		case "UPDATE":
 			color = p.upd
@@ -165,8 +294,8 @@ func writeQueryCounts(w io.Writer, p palette, s *model.Summary) {
 			color = p.del
 		}
 		bar := miniBar(v, max, 28)
-		fmt.Fprintf(w, "  %s%-9s%s %s%s%s %s%s%s\n",
-			p.dim, strings.ToLower(k), p.reset, color, bar, p.reset,
+		fmt.Fprintf(w, "  %s%-*s%s %s%s%s %s%s%s\n",
+			p.dim, lblW, strings.ToLower(k), p.reset, color, bar, p.reset,
 			p.bold, comma(v), p.reset)
 	}
 	fmt.Fprintln(w)
@@ -194,16 +323,17 @@ func writeTopTables(w io.Writer, p palette, s *model.Summary, top int) {
 		nameW = nameCap
 	}
 
-	fmt.Fprintf(w, "  %s%-*s %9s %9s %9s %9s%s\n",
-		p.dim, nameW, "table", "ins", "upd", "del", "ddl", p.reset)
+	fmt.Fprintf(w, "  %s%-*s %9s %9s %9s %9s %9s%s\n",
+		p.dim, nameW, "table", "ins", "upd", "del", "stmt", "ddl", p.reset)
 	for i := 0; i < top; i++ {
 		t := s.Tables[i]
 		lines := wrapRunes(t.Table, nameW)
-		fmt.Fprintf(w, "  %-*s %s%9s%s %s%9s%s %s%9s%s %s%9s%s\n",
+		fmt.Fprintf(w, "  %-*s %s%9s%s %s%9s%s %s%9s%s %s%9s%s %s%9s%s\n",
 			nameW, lines[0],
 			p.ins, comma(t.Inserted), p.reset,
 			p.upd, comma(t.Updated), p.reset,
 			p.del, comma(t.Deleted), p.reset,
+			p.dim, comma(t.Stmts), p.reset,
 			p.dim, comma(t.DDL), p.reset)
 		for _, cont := range lines[1:] {
 			fmt.Fprintf(w, "  %s%s%s\n", p.dim, cont, p.reset)

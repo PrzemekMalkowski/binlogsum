@@ -19,6 +19,10 @@ type TableStat struct {
 	Updated  int    `json:"updated"`
 	Deleted  int    `json:"deleted"`
 	DDL      int    `json:"ddl"`
+	// Stmts counts DML statements logged in STATEMENT format against the table.
+	// Their rows are included in Inserted/Updated/Deleted only when derivable
+	// from the statement text (INSERT/REPLACE ... VALUES).
+	Stmts int `json:"stmts,omitempty"`
 }
 
 // RowsChanged is the total number of row-level modifications for the table.
@@ -34,8 +38,8 @@ type Transaction struct {
 	StartPos  int64     `json:"start_pos"`
 	EndPos    int64     `json:"end_pos"`
 	SizeBytes int64     `json:"size_bytes"` // valid only when SizeKnown
-	SizeKnown bool      `json:"size_known"` // false for STATEMENT-format txns
-	Format    string    `json:"format"`     // "ROW", "STATEMENT", "DDL" or "DCL"
+	SizeKnown bool      `json:"size_known"` // false when the binlog positions do not bound it
+	Format    string    `json:"format"`     // "ROW", "STATEMENT", "DDL", "DCL" or "ADMIN"
 	StartTime time.Time `json:"start_time"`
 	EndTime   time.Time `json:"end_time"`
 	Inserted  int       `json:"inserted"`
@@ -43,9 +47,14 @@ type Transaction struct {
 	Deleted   int       `json:"deleted"`
 	DDL       int       `json:"ddl,omitempty"`
 	DDLKind   string    `json:"ddl_kind,omitempty"`
-	Tables          []string `json:"tables"`                      // tables with actual row changes
+	// Stmts is the number of DML statements logged in STATEMENT format;
+	// StmtsNoRows of those (UPDATE, DELETE, INSERT ... SELECT, ...) have an
+	// affected-row count the binlog does not record.
+	Stmts            int      `json:"stmts,omitempty"`
+	StmtsNoRows      int      `json:"stmts_no_rows,omitempty"`
+	Tables           []string `json:"tables"`                      // tables with actual row changes
 	TablesReferenced []string `json:"tables_referenced,omitempty"` // mapped via FK refs but unmodified
-	Queries         []string `json:"queries,omitempty"`           // original SQL (Rows_query / DDL / DCL)
+	Queries          []string `json:"queries,omitempty"`           // original SQL (Rows_query / DDL / DCL)
 }
 
 // RowsChanged is the number of individual rows touched by the transaction.
@@ -77,6 +86,16 @@ func (s *Summary) TotalRows() int {
 	n := 0
 	for _, t := range s.Transactions {
 		n += t.RowsChanged()
+	}
+	return n
+}
+
+// StmtsWithoutRows counts STATEMENT-format DML statements whose affected-row
+// count is unknown (and therefore not part of TotalRows).
+func (s *Summary) StmtsWithoutRows() int {
+	n := 0
+	for _, t := range s.Transactions {
+		n += t.StmtsNoRows
 	}
 	return n
 }

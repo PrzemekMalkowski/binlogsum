@@ -4,13 +4,34 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>binlogsum</title>
+<script>try{var t=localStorage.getItem("binlogsum-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
 <style>
+  /* Dark is the base theme; light applies when the OS prefers it (unless the
+     viewer picked dark) or when the viewer picked light via the header switch. */
   :root{
     --bg:#0c1018; --panel:#111724; --panel2:#0e1420; --line:#1e2a3d;
     --ink:#dbe5f2; --mute:#7d8aa3; --faint:#4a5670;
     --cyan:#39d0d8; --violet:#9d7bff; --green:#5fd38d; --amber:#f0c454; --red:#f0697a;
+    --grid:#1a2436; --tipbg:#060a12; --shadow:rgba(0,0,0,.6); --overlay:rgba(4,7,14,.66);
     --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
     --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    color-scheme:dark;
+  }
+  @media (prefers-color-scheme: light){
+    :root:not([data-theme="dark"]){
+      --bg:#f5f7fa; --panel:#ffffff; --panel2:#eef2f7; --line:#d8dfe9;
+      --ink:#1a2332; --mute:#5a6780; --faint:#8995a9;
+      --cyan:#0a8a93; --violet:#6a4bd6; --green:#1e9a52; --amber:#b57a10; --red:#d23f53;
+      --grid:#e3e8ef; --tipbg:#ffffff; --shadow:rgba(20,30,50,.18); --overlay:rgba(20,28,40,.35);
+      color-scheme:light;
+    }
+  }
+  :root[data-theme="light"]{
+    --bg:#f5f7fa; --panel:#ffffff; --panel2:#eef2f7; --line:#d8dfe9;
+    --ink:#1a2332; --mute:#5a6780; --faint:#8995a9;
+    --cyan:#0a8a93; --violet:#6a4bd6; --green:#1e9a52; --amber:#b57a10; --red:#d23f53;
+    --grid:#e3e8ef; --tipbg:#ffffff; --shadow:rgba(20,30,50,.18); --overlay:rgba(20,28,40,.35);
+    color-scheme:light;
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);
@@ -24,11 +45,18 @@
   .ver{font-family:var(--mono);font-size:12px;color:var(--faint);
     border:1px solid var(--line);border-radius:4px;padding:1px 6px}
   .src{font-family:var(--mono);font-size:12px;color:var(--mute);margin-left:auto}
+  .theme-btn{background:transparent;border:1px solid var(--line);color:var(--mute);
+    font-size:14px;line-height:1;border-radius:7px;padding:5px 8px;cursor:pointer}
+  .theme-btn:hover{color:var(--ink);border-color:var(--cyan)}
 
   .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
-    gap:1px;background:var(--line);border:1px solid var(--line);
+    background:var(--panel);border:1px solid var(--line);
     border-radius:10px;overflow:hidden;margin:20px 0}
-  .stat{background:var(--panel);padding:12px 14px}
+  /* Cell dividers as left/top borders shifted 1px under the clipped outer
+     edge (later cells paint over earlier ones), so a partly filled last row
+     leaves blank space rather than a solid filler block. */
+  .stat{background:var(--panel);padding:12px 14px;margin:-1px 0 0 -1px;
+    border-left:1px solid var(--line);border-top:1px solid var(--line)}
   .stat .k{font-size:11px;text-transform:uppercase;letter-spacing:.7px;color:var(--mute)}
   .stat .v{font-family:var(--mono);font-size:16px;margin-top:3px;word-break:break-word}
   .stat .v small{color:var(--mute);font-size:12px}
@@ -55,7 +83,7 @@
   .card-title{font-family:var(--mono);font-size:13px;color:var(--mute);
     text-transform:uppercase;letter-spacing:.8px;margin-bottom:12px}
   .card-scroll{max-height:280px;overflow:auto;margin:0 -18px -16px}
-  .etype{display:grid;grid-template-columns:72px 1fr auto;align-items:center;gap:12px;
+  .etype{display:grid;grid-template-columns:96px 1fr auto;align-items:center;gap:12px;
     margin:7px 0;font-family:var(--mono);font-size:12.5px}
   .etype .lbl{color:var(--mute)}
   .etype .bar{height:8px;border-radius:3px;background:var(--panel2);overflow:hidden}
@@ -101,7 +129,8 @@
   thead th[data-sort]:hover{color:var(--ink)}
   thead th.sorted{color:var(--cyan)}
   .ddl-tag{display:inline-block;padding:1px 7px;border-radius:4px;font-size:11px;
-    background:rgba(157,123,255,.16);color:var(--violet);border:1px solid rgba(157,123,255,.35)}
+    background:color-mix(in srgb,var(--violet) 16%,transparent);color:var(--violet);
+    border:1px solid color-mix(in srgb,var(--violet) 35%,transparent)}
   tbody td{padding:7px 16px;border-bottom:1px solid var(--panel2);white-space:nowrap}
   tbody tr:hover{background:var(--panel2)}
   tbody tr{cursor:pointer}
@@ -110,14 +139,15 @@
   .ins{color:var(--green)} .upd{color:var(--amber)} .del{color:var(--red)}
   .tables{color:var(--mute);max-width:340px;overflow:hidden;text-overflow:ellipsis}
   .gtid{color:var(--faint)}
+  .stmt-n{color:var(--mute)}
   .scroll{max-height:840px;overflow:auto}
   .empty{padding:28px 16px;color:var(--faint);text-align:center;font-family:var(--mono)}
 
-  .modal{display:none;position:fixed;inset:0;z-index:20;background:rgba(4,7,14,.66);
+  .modal{display:none;position:fixed;inset:0;z-index:20;background:var(--overlay);
     align-items:center;justify-content:center;padding:24px}
   .modal-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;
     width:min(560px,94vw);max-height:86vh;display:flex;flex-direction:column;
-    box-shadow:0 24px 60px rgba(0,0,0,.6)}
+    box-shadow:0 24px 60px var(--shadow)}
   .modal-head{display:flex;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line)}
   .modal-title{font-family:var(--mono);font-size:13px;color:var(--mute);
     text-transform:uppercase;letter-spacing:.8px}
@@ -137,9 +167,9 @@
   .qlist li{white-space:pre-wrap;word-break:break-word;color:var(--cyan)}
   .reflist li{color:var(--mute)}
 
-  .tip{position:fixed;pointer-events:none;background:#060a12;border:1px solid var(--line);
+  .tip{position:fixed;pointer-events:none;background:var(--tipbg);border:1px solid var(--line);
     border-radius:8px;padding:9px 11px;font-family:var(--mono);font-size:12px;
-    color:var(--ink);box-shadow:0 8px 24px rgba(0,0,0,.5);opacity:0;transition:opacity .08s;z-index:10}
+    color:var(--ink);box-shadow:0 8px 24px var(--shadow);opacity:0;transition:opacity .08s;z-index:10}
   .tip .ts{color:var(--cyan);margin-bottom:4px}
   .tip .ln{color:var(--mute)}
 </style>
@@ -150,6 +180,7 @@
     <span class="logo">🐬 <b>binlog</b>sum 🦭</span>
     <span class="ver" id="ver">v0.0.0</span>
     <span class="src" id="src"></span>
+    <button class="theme-btn" id="themeBtn" type="button" aria-label="switch light/dark theme">◐</button>
   </header>
 
   <section class="meta" id="meta">
@@ -170,7 +201,8 @@
           <thead><tr>
             <th data-sort="table">table</th>
             <th class="num" data-sort="ins">ins</th><th class="num" data-sort="upd">upd</th>
-            <th class="num" data-sort="del">del</th><th class="num" data-sort="ddl">ddl</th>
+            <th class="num" data-sort="del">del</th><th class="num" data-sort="stmt">stmt</th>
+            <th class="num" data-sort="ddl">ddl</th>
           </tr></thead>
           <tbody id="tblBody"></tbody>
         </table>
@@ -270,9 +302,27 @@ function snapshotName(src){
   return base + ".html";
 }
 
+// A snapshot embeds either the summary object itself or, when that is
+// smaller, {gz: base64(gzip(JSON))}, inflated here with the built-in
+// DecompressionStream (no library needed).
+async function snapshotData(snap){
+  if (typeof snap.gz !== "string") return snap;
+  if (typeof DecompressionStream === "undefined") throw new Error("DecompressionStream unavailable");
+  const bin = atob(snap.gz), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return await new Response(stream).json();
+}
+
 async function load(){
   if (SNAPSHOT) {
-    DATA = SNAPSHOT;
+    try { DATA = await snapshotData(SNAPSHOT); }
+    catch (e) {
+      document.querySelector(".wrap").innerHTML =
+        `<div class="empty">This snapshot's data is gzip-compressed and this browser cannot `+
+        `decompress it (${escHtml(e.message)}). Open it in a current Chrome, Edge, Firefox or Safari.</div>`;
+      return;
+    }
     const s = $("#snap"); if (s) s.style.display = "none";
   } else {
     const r = await fetch("api/summary");
@@ -307,17 +357,19 @@ async function load(){
 
 function renderEvents(){
   const q=DATA.query_counts||{};
-  const order=["INSERT","UPDATE","DELETE","CREATE","ALTER","DROP","TRUNCATE","RENAME","GRANT","REVOKE"];
-  const colors={INSERT:"#5fd38d",UPDATE:"#f0c454",DELETE:"#f0697a"};
-  const ddl="#9d7bff";
+  const known=["INSERT","REPLACE","UPDATE","DELETE","CREATE","ALTER","DROP","TRUNCATE","RENAME","GRANT","REVOKE"];
+  const order=known.concat(Object.keys(q).filter(k=>!known.includes(k)).sort());
+  const colors={INSERT:"var(--green)",REPLACE:"var(--green)",UPDATE:"var(--amber)",DELETE:"var(--red)"};
+  const ddl="var(--violet)";
   let max=0; for(const k of order) if((q[k]||0)>max) max=q[k];
   if(max<=0) max=1;
   const rows=[];
   for(const k of order){
     if(!q[k]) continue;
+    const lbl=k.toLowerCase();
     const col=colors[k]||ddl;
     const w=Math.max(2,Math.round(q[k]/max*100));
-    rows.push(`<div class="etype"><span class="lbl">${k.toLowerCase()}</span>`+
+    rows.push(`<div class="etype"><span class="lbl" title="${lbl}">${lbl}</span>`+
       `<span class="bar"><i style="width:${w}%;background:${col}"></i></span>`+
       `<span class="cnt">${fmtInt(q[k])}</span></div>`);
   }
@@ -329,6 +381,7 @@ const TBL_ACC = {
   ins:   x => x.inserted || 0,
   upd:   x => x.updated || 0,
   del:   x => x.deleted || 0,
+  stmt:  x => x.stmts || 0,
   ddl:   x => x.ddl || 0,
 };
 let tblSortKey = null, tblSortDir = -1;   // null = server order (rows changed desc)
@@ -352,7 +405,7 @@ function renderTables(){
   const cell=(v,cls)=> v ? `<td class="num ${cls||""}">${fmtInt(v)}</td>` : `<td class="num"></td>`;
   body.innerHTML = tbls.map(x=>`<tr>
     <td class="tname" title="${x.table}">${x.table}</td>
-    ${cell(x.inserted,"ins")}${cell(x.updated,"upd")}${cell(x.deleted,"del")}${cell(x.ddl)}
+    ${cell(x.inserted,"ins")}${cell(x.updated,"upd")}${cell(x.deleted,"del")}${cell(x.stmts)}${cell(x.ddl)}
   </tr>`).join("");
   updateTblSortIndicators();
 }
@@ -385,8 +438,9 @@ function renderStats(){
   const d=DATA, q=d.query_counts||{};
   const sids=Object.entries(d.server_ids||{})
     .map(([id,c])=>`${id} <small>(${fmtInt(c)})</small>`).join("&nbsp;&nbsp;&nbsp;");
-  let totalRows=0,totalBytes=0;
+  let totalRows=0,totalBytes=0,noRows=0;
   for(const t of txns){ totalRows+=(t.inserted+t.updated+t.deleted);
+    noRows+=(t.stmts_no_rows||0);
     if(t.size_known) totalBytes+=t.size_bytes; }
   const arrow=`<span class="arrow">→</span>`;
   const gtid = d.gtid_first ?
@@ -407,15 +461,17 @@ function renderStats(){
   const boxes = [
     stat("events", fmtInt(d.total_events)),
     stat("transactions", fmtInt(txns.length)),
-    stat("rows changed", fmtInt(totalRows)),
-    stat("row-image size", totalBytes?fmtBytes(totalBytes):"n/a"),
+    stat("rows changed", fmtInt(totalRows), noRows ? `+${fmtInt(noRows)} stmt w/o row count` : ""),
+    stat("txn size", totalBytes?fmtBytes(totalBytes):"n/a"),
     stat("inserts", fmtInt(q.INSERT||0)),
     stat("updates", fmtInt(q.UPDATE||0)),
     stat("deletes", fmtInt(q.DELETE||0)),
   ];
   // DDL statement counts (only those that actually occur).
-  for(const k of ["CREATE","ALTER","DROP","TRUNCATE","RENAME","GRANT","REVOKE"]){
-    if(q[k]) boxes.push(stat(k.toLowerCase(), fmtInt(q[k])));
+  if(q.REPLACE) boxes.push(stat("replaces", fmtInt(q.REPLACE)));
+  for(const k of Object.keys(q).sort()){
+    if(["INSERT","UPDATE","DELETE","REPLACE"].includes(k)) continue;
+    boxes.push(stat(k.toLowerCase(), fmtInt(q[k])));
   }
   $("#stats").innerHTML = boxes.join("");
 }
@@ -436,7 +492,10 @@ function bucketize(min,max,n){
 const cv=$("#chart"), ctx=cv.getContext("2d");
 let plotL=54;            // left plot margin; recomputed from label widths in draw()
 const PAD_R=14, PAD_T=12, PAD_B=26;
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 function draw(){
+  const C={grid:cssVar("--grid"),faint:cssVar("--faint"),green:cssVar("--green"),
+    amber:cssVar("--amber"),red:cssVar("--red"),violet:cssVar("--violet"),cyan:cssVar("--cyan")};
   const dpr=window.devicePixelRatio||1;
   const w=cv.clientWidth, h=cv.clientHeight;
   cv.width=w*dpr; cv.height=h*dpr; ctx.setTransform(dpr,0,0,dpr,0,0);
@@ -467,7 +526,7 @@ function draw(){
   const plotW=w-padL-padR, plotH=h-padT-padB;
 
   // grid + y labels
-  ctx.strokeStyle="#1a2436"; ctx.fillStyle="#4a5670"; ctx.lineWidth=1;
+  ctx.strokeStyle=C.grid; ctx.fillStyle=C.faint; ctx.lineWidth=1;
   for(let g=0;g<=4;g++){
     const y=padT+plotH*(1-g/4);
     ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(w-padR,y);ctx.stroke();
@@ -481,7 +540,7 @@ function draw(){
     layout.push({x,w:bw,b});
     if(mode==="rows"){
       let y=padT+plotH;
-      const segs=[["#5fd38d",b.ins],["#f0c454",b.upd],["#f0697a",b.del]];
+      const segs=[[C.green,b.ins],[C.amber,b.upd],[C.red,b.del]];
       for(const [col,v] of segs){
         const sh=plotH*(v/max);
         ctx.fillStyle=col; ctx.fillRect(x+0.5,y-sh,Math.max(bw-1,0.5),sh);
@@ -489,18 +548,18 @@ function draw(){
       }
     }else{
       const sh=plotH*(b.bytes/max);
-      ctx.fillStyle="#9d7bff";
+      ctx.fillStyle=C.violet;
       ctx.fillRect(x+0.5,padT+plotH-sh,Math.max(bw-1,0.5),sh);
     }
   }
 
   // x labels
-  ctx.fillStyle="#4a5670"; ctx.textAlign="left";
+  ctx.fillStyle=C.faint; ctx.textAlign="left";
   ctx.fillText(fmtTime(viewMin),padL,h-12);
   ctx.textAlign="center"; ctx.fillText(fmtTime((viewMin+viewMax)/2),padL+plotW/2,h-12);
   ctx.textAlign="right"; ctx.fillText(fmtTime(viewMax),w-padR,h-12);
 
-  drawSelection();
+  drawSelection(C.cyan);
   $("#range").innerHTML = `viewing <b>${fmtDateTime(viewMin)}</b> → <b>${fmtDateTime(viewMax)}</b>`;
 }
 
@@ -511,12 +570,13 @@ function xToTime(x){
   const {l,r}=plotBounds(); const f=(x-l)/(r-l);
   return viewMin+(viewMax-viewMin)*Math.max(0,Math.min(1,f));
 }
-function drawSelection(){
+function drawSelection(col){
   if(!dragging) return;
   const x0=Math.min(dragX0,dragX1), x1=Math.max(dragX0,dragX1);
-  ctx.fillStyle="rgba(57,208,216,0.15)";
+  ctx.fillStyle=col; ctx.globalAlpha=0.15;
   ctx.fillRect(x0,12,x1-x0,cv.clientHeight-38);
-  ctx.strokeStyle="#39d0d8"; ctx.lineWidth=1;
+  ctx.globalAlpha=1;
+  ctx.strokeStyle=col; ctx.lineWidth=1;
   ctx.strokeRect(x0+0.5,12,x1-x0,cv.clientHeight-38);
 }
 function evX(e){ const r=cv.getBoundingClientRect(); return e.clientX-r.left; }
@@ -576,7 +636,7 @@ const SORT_ACC = {
   ins:    t => t.inserted,
   upd:    t => t.updated,
   del:    t => t.deleted,
-  ddl:    t => t.ddl_kind || "",
+  ddl:    t => t.ddl_kind || (t.stmts ? " "+String(t.stmts).padStart(9,"0") : ""),
   size:   t => (t.size_known ? t.size_bytes : -1),
   tables: t => (t.tables||[]).join(", "),
 };
@@ -602,7 +662,8 @@ function renderTable(){
               : (t.xid ? "xid "+t.xid : "");
     const size = t.size_known ? fmtBytes(t.size_bytes) : "<span class=gtid>—</span>";
     const tbls=(t.tables||[]).join(", ");
-    const ddl = t.ddl_kind ? `<span class="ddl-tag">${t.ddl_kind.toLowerCase()}</span>` : "";
+    const ddl = t.ddl_kind ? `<span class="ddl-tag">${t.ddl_kind.toLowerCase()}</span>`
+              : (t.stmts ? `<span class="stmt-n">${fmtInt(t.stmts)} sql</span>` : "");
     return `<tr data-i="${t.index}">
       <td>${fmtDateTime(t.t0)}</td>
       <td>${t.server_id}</td>
@@ -665,6 +726,8 @@ function openModal(i){
     kv("server id", t.server_id)+
     kv("format", t.format||"—")+
     (t.ddl_kind ? kv("statement", `<span class="ddl-tag">${escHtml(t.ddl_kind.toLowerCase())}</span>`) : "")+
+    (t.stmts ? kv("statements", `${fmtInt(t.stmts)} in STATEMENT format`+
+      (t.stmts_no_rows ? ` <span class="gtid">(${fmtInt(t.stmts_no_rows)} with unknown row count)</span>` : "")) : "")+
     kv("size", t.size_known ? fmtBytes(t.size_bytes) : "— (not measured)")+
     kv("rows", `${fmtInt(rows)} `+
       `(<span class="ins">${fmtInt(t.inserted)}</span> ins / `+
@@ -687,6 +750,32 @@ $("#txnBody").addEventListener("click", e=>{
 $("#modal").addEventListener("click", e=>{ if(e.target.id==="modal") closeModal(); });
 $("#modalClose").addEventListener("click", closeModal);
 window.addEventListener("keydown", e=>{ if(e.key==="Escape") closeModal(); });
+
+// ---- light/dark theme ----
+// Follows the OS preference until the viewer picks one; the pick is remembered
+// per browser (storage may be unavailable, e.g. some file:// contexts).
+const THEME_KEY="binlogsum-theme";
+const mqLight = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+function effectiveTheme(){
+  const t=document.documentElement.dataset.theme;
+  if(t==="light"||t==="dark") return t;
+  return mqLight && mqLight.matches ? "light" : "dark";
+}
+function applyTheme(t){
+  if(t==="light"||t==="dark") document.documentElement.dataset.theme=t;
+  else delete document.documentElement.dataset.theme;
+  const eff=effectiveTheme(), btn=$("#themeBtn");
+  btn.textContent = eff==="light" ? "☾" : "☀";
+  btn.title = eff==="light" ? "switch to dark theme" : "switch to light theme";
+  if(DATA) draw();
+}
+try{ applyTheme(localStorage.getItem(THEME_KEY)); }catch(_){ applyTheme(null); }
+$("#themeBtn").addEventListener("click",()=>{
+  const next = effectiveTheme()==="light" ? "dark" : "light";
+  applyTheme(next);
+  try{ localStorage.setItem(THEME_KEY,next); }catch(_){}
+});
+if(mqLight && mqLight.addEventListener) mqLight.addEventListener("change",()=>applyTheme(document.documentElement.dataset.theme));
 
 window.addEventListener("resize",draw);
 load();
